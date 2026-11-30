@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>เกี่ยวกับแอป & ติดตั้ง KaoKhet — เดินเพื่อพื้นที่ของเรา</title>
+    <link rel="manifest" href="./manifest.json" />
+    <meta name="theme-color" content="#091526" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <style>
+        :root {
+            --bg-top: #071324;
+            --bg-mid: #0c1f38;
+            --bg-page: #f3f6fa;
+            --card: #ffffff;
+            --text: #0f172a;
+            --muted: #475569;
+            --border: #e2e8f0;
+            --primary: #168039;
+            --primary-dark: #0e4d24;
+            --primary-light: #22c55e;
+            --accent-soft: #ecfdf5;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg-page);
+            color: var(--text);
+            line-height: 1.55;
+            padding-bottom: 48px;
+        }
+
+        .hero {
+            background: linear-gradient(155deg, var(--bg-top) 0%, var(--bg-mid) 60%, #113227 100%);
+            color: #ffffff;
+            padding: 24px 18px 34px;
+            border-bottom-left-radius: 28px;
+            border-bottom-right-radius: 28px;
+            box-shadow: 0 12px 30px rgba(7, 19, 36, 0.25);
+        }
+
+        .container {
+            max-width: 780px;
+            margin: 0 auto;
+        }
+
+        .topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .back-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            color: #e2e8f0;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            padding: 8px 14px;
+            border-radius: 999px;
+        }
+
+        .version-pill {
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #86efac;
+            background: rgba(22, 128, 57, 0.35);
+            border: 1px solid rgba(134, 239, 172, 0.35);
+            padding: 5px 11px;
+            border-radius: 999px;
+        }
+
+        .app-header {
+            display: flex;
+            gap: 16px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .app-icon-box {
+            width: 84px;
+            height: 84px;
+            border-radius: 22px;
+            background: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+            flex-shrink: 0;
+        }
+
+        .app-icon-box img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .app-meta {
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .app-title {
+            margin: 0;
+            font-size: 26px;
+            font-weight: 900;
+            letter-spacing: -0.3px;
+        }
+
+        .app-tagline {
+            margin: 4px 0 10px;
+            font-size: 14px;
+            color: #cbd5e1;
+        }
+
+        .badges-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .mini-tag {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.12);
+            color: #f8fafc;
+        }
+
+        .install-panel {
+            margin-top: 20px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 20px;
+            padding: 16px;
+            backdrop-filter: blur(8px);
+        }
+
+        .status-banner {
+            font-size: 12.5px;
+            font-weight: 700;
+            padding: 8px 12px;
+            border-radius: 12px;
+            margin-bottom: 12px;
+            background: rgba(15, 23, 42, 0.55);
+            color: #e2e8f0;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+        }
+
+        .status-banner.ready {
+            background: rgba(34, 197, 94, 0.18);
+            border-color: rgba(74, 222, 128, 0.45);
+            color: #bbf7d0;
+        }
+
+        .status-banner.installed {
+            background: rgba(56, 189, 248, 0.18);
+            border-color: rgba(125, 211, 252, 0.45);
+            color: #bae6fd;
+        }
+
+        .cta-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .btn-install {
+            flex: 1.5;
+            min-width: 210px;
+            border: none;
+            border-radius: 14px;
+            padding: 13px 18px;
+            font-size: 15px;
+            font-weight: 800;
+            cursor: pointer;
+            color: #052e16;
+            background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%);
+            box-shadow: 0 8px 20px rgba(34, 197, 94, 0.35);
+            transition: transform 0.12s ease, opacity 0.2s ease;
+        }
+
+        .btn-install:active {
+            transform: scale(0.98);
+        }
+
+        .btn-install:disabled {
+            background: #334155;
+            color: #94a3b8;
+            box-shadow: none;
+            cursor: default;
+        }
+
+        .btn-secondary-hero {
+            flex: 1;
+            min-width: 150px;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            border-radius: 14px;
+            padding: 13px 16px;
+            font-size: 13.5px;
+            font-weight: 700;
+            cursor: pointer;
+            color: #ffffff;
+            background: rgba(255, 255, 255, 0.1);
+            text-decoration: none;
+            text-align: center;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .section {
+            padding: 0 16px;
+            margin-top: 18px;
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 18px;
+            box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+        }
+
+        .section-title {
+            margin: 0 0 8px;
+            font-size: 18px;
+            font-weight: 800;
+            color: var(--text);
+        }
+
+        .section-desc {
+            margin: 0 0 14px;
+            font-size: 13.5px;
+            color: var(--muted);
+        }
+
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 12px;
+        }
+
+        .feature-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 15px;
+            padding: 14px;
+        }
+
+        .feature-head {
+            font-size: 14px;
+            font-weight: 800;
+            color: #0f172a;
+            margin-bottom: 5px;
+        }
+
+        .feature-text {
+            font-size: 12.5px;
+            color: #475569;
+            margin: 0;
+        }
+
+        .guide-tabs {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+
+        .guide-tab {
+            border: 1px solid var(--border);
+            background: #f8fafc;
+            color: var(--muted);
+            padding: 8px 14px;
+            border-radius: 11px;
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .guide-tab.active {
+            background: var(--primary);
+            color: #ffffff;
+            border-color: var(--primary);
+        }
+
+        .steps-list {
+            margin: 0;
+            padding-left: 20px;
+            font-size: 13.5px;
+            color: #1e293b;
+        }
+
+        .steps-list li {
+            margin-bottom: 8px;
+        }
+
+        .compare-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 12px;
+        }
+
+        .compare-card {
+            border-radius: 16px;
+            padding: 14px;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+
+        .compare-card.highlight {
+            border-color: #86efac;
+            background: var(--accent-soft);
+        }
+
+        .compare-title {
+            font-size: 14px;
+            font-weight: 800;
+            margin: 0 0 6px;
+        }
+
+        .compare-list {
+            margin: 0;
+            padding-left: 18px;
+            font-size: 12.5px;
+            color: #334155;
+        }
+
+        .compare-list li {
+            margin-bottom: 5px;
+        }
+
+        .faq-item {
+            border-top: 1px solid #f1f5f9;
+            padding: 12px 0;
+        }
+
+        .faq-item:first-child {
+            border-top: none;
+            padding-top: 0;
+        }
+
+        .faq-q {
+            font-size: 13.5px;
+            font-weight: 800;
+            color: #0f172a;
+            margin-bottom: 4px;
+        }
+
+        .faq-a {
+            font-size: 12.5px;
+            color: #475569;
+            margin: 0;
+        }
+
+        .toast-note {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #fde68a;
+            min-height: 18px;
+        }
+    </style>
+</head>
+
+<body>
+    <header class="hero">
+        <div class="container">
+            <div class="topbar">
+                <a href="./index.html" class="back-link">← กลับหน้าแอป KaoKhet</a>
+                <span class="version-pill">PWA • Camera Pro Edition</span>
+            </div>
+
+            <div class="app-header">
+                <div class="app-icon-box">
+                    <img src="./kaokhetlogo0.png" alt="โลโก้ KaoKhet" onerror="this.src='./icon-192.png';" />
+                </div>
+                <div class="app-meta">
+                    <h1 class="app-title">KaoKhet (ก้าวเขต)</h1>
+                    <p class="app-tagline">เดินเพื่อพื้นที่ของเรา &amp; สงครามแคลน —
+                        เปลี่ยนทุกก้าวเดินและวิ่งให้เป็นพื้นที่ แต้มสะสม และพลังของทีม</p>
+                    <div class="badges-row">
+                        <span class="mini-tag">🗺️ แผนที่ &amp; ยึดพื้นที่</span>
+                        <span class="mini-tag">⚔️ สงครามแคลน</span>
+                        <span class="mini-tag">🏪 ร้านค้า &amp; คูปอง</span>
+                        <span class="mini-tag">📸 KaoKhet Studio</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="install-panel">
+                <div id="install-status-banner" class="status-banner">
+                    กำลังตรวจสอบสถานะการติดตั้งของเบราว์เซอร์...
+                </div>
+
+                <div class="cta-row">
+                    <button type="button" id="btn-trigger-install" class="btn-install" onclick="triggerPwaInstall()">
+                        📲 ติดตั้งแอปลงเครื่อง
+                    </button>
+                    <a href="./index.html" class="btn-secondary-hero">
+                        เปิดใช้งานในเบราว์เซอร์
+                    </a>
+                </div>
+
+                <div id="install-feedback-msg" class="toast-note"></div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section class="section">
+            <div class="card">
+                <h2 class="section-title">KaoKhet คืออะไร และทำอะไรได้บ้าง?</h2>
+                <p class="section-desc">
+                    KaoKhet เป็นเว็บแอปพลิเคชันสายเดิน-วิ่งและสำรวจพื้นที่ ที่ผสานการออกกำลังกายเข้ากับเกมยึดพื้นที่
+                    ระบบเลเวลและโล่เกียรติยศของผู้เล่น สงครามแคลนประจำสัปดาห์ และสิทธิประโยชน์จากร้านค้าสปอนเซอร์
+                </p>
+
+                <div class="features-grid">
+                    <div class="feature-box">
+                        <div class="feature-head">🗺️ บันทึกเส้นทาง &amp; ยึดพื้นที่</div>
+                        <p class="feature-text">ติดตามระยะทาง เวลา จำนวนก้าว แคลอรี่ เพซ ความเร็ว และความสูงสะสม
+                            พร้อมโหมดแผนที่ โหมดบอสแมพ และล็อกหน้าจอกันทัชประหยัดพลังงาน</p>
+                    </div>
+                    <div class="feature-box">
+                        <div class="feature-head">🛡️ เลเวลผู้เล่น &amp; สงครามแคลน</div>
+                        <p class="feature-text">สะสม XP และเลเวลถาวรของผู้เล่นพร้อมโล่เกียรติยศ สร้างหรือเข้าร่วมแคลน
+                            สะสมเลเวลแคลนพร้อมตราสัตว์ในตำนาน และลุยตารางอันดับสงครามแคลน</p>
+                    </div>
+                    <div class="feature-box">
+                        <div class="feature-head">🏪 ร้านค้า สปอนเซอร์ &amp; คูปอง</div>
+                        <p class="feature-text">นำแต้มสะสมไปแลกคูปองส่วนลดหรือของรางวัล เก็บคูปองไว้ในกระเป๋าคูปอง
+                            ส่งต่อให้เพื่อน และรองรับระบบจัดการสิทธิ์ฝั่งผู้ประกอบการ</p>
+                    </div>
+                    <div class="feature-box">
+                        <div class="feature-head">📸 ประวัติ ภารกิจ &amp; แต่งรูปแชร์</div>
+                        <p class="feature-text">ดูสถิติย้อนหลัง ทำภารกิจประจำวัน ตั้งค่าพื้นที่ส่วนตัว (Privacy Zone)
+                            และแต่งภาพสถิติพร้อมเส้นทางและสติกเกอร์ใน KaoKhet Studio</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="card">
+                <h2 class="section-title">ความต่างระหว่างเปิดผ่านลิงก์เบราว์เซอร์ vs ติดตั้งลงเครื่อง</h2>
+                <p class="section-desc">
+                    คุณสามารถเข้าใช้งานได้ทั้งสองแบบ
+                    แต่การติดตั้งลงเครื่องจะช่วยให้เปิดใช้งานได้สะดวกเหมือนแอปพลิเคชันจริง
+                </p>
+
+                <div class="compare-grid">
+                    <div class="compare-card">
+                        <h3 class="compare-title">🌐 เปิดผ่านลิงก์เบราว์เซอร์</h3>
+                        <ul class="compare-list">
+                            <li>เข้าใช้งานได้ทันทีโดยไม่ต้องติดตั้ง</li>
+                            <li>มีแถบที่อยู่และแถบเมนูของเบราว์เซอร์แสดงอยู่</li>
+                            <li>พื้นที่หน้าจอแอปจะถูกแถบเบราว์เซอร์แบ่งส่วนไปบางส่วน</li>
+                        </ul>
+                    </div>
+
+                    <div class="compare-card highlight">
+                        <h3 class="compare-title">📱 ติดตั้งลงเครื่อง (แนะนำ)</h3>
+                        <ul class="compare-list">
+                            <li>มีไอคอนแอปบนหน้าจอหลัก กดเข้าได้รวดเร็ว</li>
+                            <li>เปิดแบบเต็มจอ ไม่มีแถบบาร์ของเบราว์เซอร์รบกวน</li>
+                            <li>เหมาะสำหรับพกพาออกไปเดิน/วิ่งและดูแผนที่ภาคสนาม</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="card">
+                <h2 class="section-title">วิธีติดตั้งแอปลงเครื่อง</h2>
+                <p class="section-desc">
+                    หากเบราว์เซอร์รองรับปุ่มติดตั้งอัตโนมัติ สามารถกดปุ่ม <strong>"ติดตั้งแอปลงเครื่อง"</strong>
+                    ด้านบนได้ทันที หรือทำตามขั้นตอนตามอุปกรณ์ของคุณด้านล่าง
+                </p>
+
+                <div class="guide-tabs">
+                    <button type="button" class="guide-tab active" data-guide="android"
+                        onclick="switchGuideTab('android')">Android / Chrome</button>
+                    <button type="button" class="guide-tab" data-guide="ios" onclick="switchGuideTab('ios')">iPhone /
+                        Safari</button>
+                    <button type="button" class="guide-tab" data-guide="desktop"
+                        onclick="switchGuideTab('desktop')">คอมพิวเตอร์ (Chrome / Edge)</button>
+                </div>
+
+                <ol id="guide-steps-android" class="steps-list">
+                    <li>เปิดหน้านี้ด้วย <strong>Google Chrome</strong> (หากเปิดผ่านลิงก์ในแอปอื่น
+                        แนะนำให้กดเมนูมุมบนแล้วเลือก <em>เปิดใน Chrome</em>)</li>
+                    <li>กดปุ่ม <strong>"ติดตั้งแอปลงเครื่อง"</strong> ด้านบน หรือกดปุ่มเมนูจุดสามจุด <strong>⋮</strong>
+                        มุมขวาบนของ Chrome</li>
+                    <li>เลือก <strong>"ติดตั้งแอป" (Install app)</strong> หรือ <strong>"เพิ่มลงในหน้าจอหลัก" (Add to
+                            Home screen)</strong></li>
+                    <li>กดยืนยัน แล้วเปิดแอปจากไอคอน <strong>KaoKhet</strong> บนหน้าจอหลักได้เลย</li>
+                </ol>
+
+                <ol id="guide-steps-ios" class="steps-list" style="display:none;">
+                    <li>เปิดหน้านี้ด้วยเบราว์เซอร์ <strong>Safari</strong> บน iPhone หรือ iPad</li>
+                    <li>กดปุ่ม <strong>แชร์ (Share)</strong> ที่แถบด้านล่างหรือด้านบนของ Safari</li>
+                    <li>เลื่อนลงแล้วเลือก <strong>"เพิ่มไปยังหน้าจอโฮม" (Add to Home Screen)</strong></li>
+                    <li>กด <strong>"เพิ่ม" (Add)</strong> มุมขวาบน จะได้ไอคอน KaoKhet บนหน้าจอโฮมทันที</li>
+                </ol>
+
+                <ol id="guide-steps-desktop" class="steps-list" style="display:none;">
+                    <li>เปิดหน้านี้ด้วย <strong>Google Chrome</strong> หรือ <strong>Microsoft Edge</strong>
+                        บนคอมพิวเตอร์</li>
+                    <li>กดปุ่ม <strong>"ติดตั้งแอปลงเครื่อง"</strong> ด้านบน หรือคลิกไอคอนติดตั้งที่แถบที่อยู่ด้านบน
+                    </li>
+                    <li>กด <strong>"ติดตั้ง" (Install)</strong> ในหน้าต่างยืนยัน แอปจะเปิดเป็นหน้าต่างแยกพร้อมใช้งาน
+                    </li>
+                </ol>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="card">
+                <h2 class="section-title">คำถามที่พบบ่อย (FAQ)</h2>
+
+                <div class="faq-item">
+                    <div class="faq-q">ติดตั้งแล้วข้อมูลบัญชี เลเวล คะแนน หรือแคลนจะหายไหม?</div>
+                    <p class="faq-a">ไม่หายครับ ข้อมูลบัญชี ประวัติการเดินทาง คูปอง
+                        และสังกัดแคลนผูกกับบัญชีผู้ใช้ของคุณบนระบบ สามารถเข้าใช้งานต่อได้ทันที</p>
+                </div>
+
+                <div class="faq-item">
+                    <div class="faq-q">กดปุ่ม "ติดตั้งแอปลงเครื่อง" แล้วไม่มีหน้าต่างเด้งขึ้นมาเกิดจากอะไร?</div>
+                    <p class="faq-a">อาจเกิดจากเบราว์เซอร์ยังไม่ส่งสัญญาณพร้อมติดตั้งในขณะนั้น
+                        คุณกำลังเปิดอยู่ในโหมดแอปที่ติดตั้งไว้แล้ว หรือกำลังเปิดผ่านเบราว์เซอร์ในตัวแอปอื่น
+                        สามารถทำตามขั้นตอนในแท็บคู่มือด้านบนได้ครับ</p>
+                </div>
+
+                <div class="faq-item">
+                    <div class="faq-q">ถ้าไม่อยากติดตั้ง สามารถเล่นผ่านลิงก์เว็บปกติต่อได้ไหม?</div>
+                    <p class="faq-a">ได้ครับ สามารถกดปุ่ม "เปิดใช้งานในเบราว์เซอร์" เพื่อเข้าใช้งานหน้าแอปหลักได้ตามปกติ
+                    </p>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        let deferredInstallPrompt = null;
+
+        function isStandaloneMode() {
+            return (
+                window.matchMedia('(display-mode: standalone)').matches ||
+                window.navigator.standalone === true
+            );
+        }
+
+        function detectDeviceGuide() {
+            const ua = navigator.userAgent || '';
+            if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+            if (/Android/i.test(ua)) return 'android';
+            return 'desktop';
+        }
+
+        function switchGuideTab(target) {
+            document.querySelectorAll('.guide-tab').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.guide === target);
+            });
+            ['android', 'ios', 'desktop'].forEach(key => {
+                const listEl = document.getElementById(`guide-steps-${key}`);
+                if (listEl) {
+                    listEl.style.display = key === target ? 'block' : 'none';
+                }
+            });
+        }
+
+        function refreshInstallUiState() {
+            const banner = document.getElementById('install-status-banner');
+            const btn = document.getElementById('btn-trigger-install');
+            if (!banner || !btn) return;
+
+            if (isStandaloneMode()) {
+                banner.className = 'status-banner installed';
+                banner.textContent = '✅ คุณกำลังใช้งาน KaoKhet ในโหมดแอปที่ติดตั้งลงเครื่องแล้ว';
+                btn.disabled = true;
+                btn.textContent = '✓ ติดตั้งแอปแล้ว';
+                return;
+            }
+
+            if (deferredInstallPrompt) {
+                banner.className = 'status-banner ready';
+                banner.textContent = '✨ เบราว์เซอร์พร้อมติดตั้ง KaoKhet ลงเครื่อง กดปุ่มด้านล่างได้เลย';
+                btn.disabled = false;
+                btn.textContent = '📲 ติดตั้งแอปลงเครื่อง';
+            } else {
+                banner.className = 'status-banner';
+                banner.textContent = 'ℹ️ หากปุ่มติดตั้งยังไม่เด้งหน้าต่างอัตโนมัติ สามารถดูวิธีติดตั้งตามอุปกรณ์ด้านล่างได้';
+                btn.disabled = false;
+                btn.textContent = '📲 ติดตั้งแอปลงเครื่อง';
+            }
+        }
+
+        async function triggerPwaInstall() {
+            const feedback = document.getElementById('install-feedback-msg');
+            if (feedback) feedback.textContent = '';
+
+            if (isStandaloneMode()) {
+                if (feedback) feedback.textContent = 'แอปนี้อยู่ในโหมดติดตั้งบนเครื่องเรียบร้อยแล้วครับ';
+                return;
+            }
+
+            if (deferredInstallPrompt) {
+                deferredInstallPrompt.prompt();
+                const choice = await deferredInstallPrompt.userChoice;
+                deferredInstallPrompt = null;
+                if (choice && choice.outcome === 'accepted') {
+                    if (feedback) feedback.textContent = 'กำลังดำเนินการติดตั้ง KaoKhet ลงเครื่องของคุณ...';
+                } else {
+                    if (feedback) feedback.textContent = 'ยกเลิกการติดตั้ง คุณสามารถกดติดตั้งใหม่ได้ทุกเมื่อครับ';
+                }
+                refreshInstallUiState();
+            } else {
+                const suggested = detectDeviceGuide();
+                switchGuideTab(suggested);
+                if (feedback) {
+                    feedback.textContent = 'ระบบเลื่อนคู่มือให้ตรงกับอุปกรณ์ของคุณด้านล่างแล้ว กดทำตามขั้นตอนได้เลยครับ';
+                }
+                document.querySelector('.guide-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        window.addEventListener('beforeinstallprompt', (event) => {
+            event.preventDefault();
+            deferredInstallPrompt = event;
+            refreshInstallUiState();
+        });
+
+        window.addEventListener('appinstalled', () => {
+            deferredInstallPrompt = null;
+            refreshInstallUiState();
+            const feedback = document.getElementById('install-feedback-msg');
+            if (feedback) {
+                feedback.textContent = '🎉 ติดตั้ง KaoKhet สำเร็จแล้ว สามารถเปิดใช้งานจากหน้าจอหลักได้เลย';
+            }
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            switchGuideTab(detectDeviceGuide());
+            refreshInstallUiState();
+        });
+    </script>
+</body>
+
+</html>

@@ -252,18 +252,109 @@ function showToast(msg) {
   if (toast) {
     toast.innerText = msg;
     toast.style.display = 'block';
+
+    if (typeof window.playUiSound === 'function') window.playUiSound('notify');
+
     setTimeout(() => { toast.style.display = 'none'; }, 3400);
   }
 }
 
-function checkTerritoryDefenseAlert() {
-  setTimeout(() => {
-    const alerts = [
-      "⚠️ เตือนภัย! พื้นที่โซนของคุณกำลังถูกแคลนอื่นรุกราน!",
-      "📢 ตรวจพบการเคลื่อนไหวแย่งชิงอาณาเขตในพื้นที่ของคุณ!"
-    ];
-    showToast(alerts[Math.floor(Math.random() * alerts.length)]);
-  }, 4000);
+async function checkTerritoryDefenseAlert() {
+  if (!supabaseClient || !currentUser?.id) return;
+
+  try {
+    // 1. ตรวจว่าผู้ใช้มีพื้นที่ที่ยึดครองไว้จริงหรือไม่
+    const { data: myCaptured, error: myErr } = await supabaseClient
+      .from('journeys')
+      .select('id, path_coordinates, ended_at, started_at')
+      .eq('user_id', currentUser.id)
+      .eq('is_captured', true)
+      .order('ended_at', { ascending: false })
+      .limit(5);
+
+    if (myErr || !Array.isArray(myCaptured) || myCaptured.length === 0) {
+      return;
+    }
+
+    // 2. ตรวจการยึดพื้นที่ล่าสุดของผู้เล่นอื่นในระบบ (ช่วง 24 ชั่วโมงล่าสุด)
+    const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: recentCaptures, error: otherErr } = await supabaseClient
+      .from('journeys')
+      .select('id, user_id, path_coordinates, ended_at, started_at')
+      .eq('is_captured', true)
+      .neq('user_id', currentUser.id)
+      .gte('ended_at', sinceIso)
+      .order('ended_at', { ascending: false })
+      .limit(20);
+
+    if (otherErr || !Array.isArray(recentCaptures) || recentCaptures.length === 0) {
+      return;
+    }
+
+    // 3. ตรวจหาจุดพิกัดการยึดพื้นที่ของผู้เล่นอื่นที่อยู่ใกล้พื้นที่ที่เรายึดไว้จริง (ในระยะ 1.5 กม.)
+    const myPoints = [];
+    for (const row of myCaptured) {
+      const coords = Array.isArray(row.path_coordinates) ? row.path_coordinates : [];
+      for (const pt of coords) {
+        if (Array.isArray(pt) && pt.length >= 2) {
+          const lat = Number(pt[0]);
+          const lng = Number(pt[1]);
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            myPoints.push([lat, lng]);
+          }
+        }
+      }
+    }
+
+    if (myPoints.length === 0 || typeof map === 'undefined' || !map || typeof map.distance !== 'function') {
+      return;
+    }
+
+    let closestDistanceMeters = Infinity;
+    let alertCoords = null;
+
+    for (const enemyRow of recentCaptures) {
+      const coords = Array.isArray(enemyRow.path_coordinates) ? enemyRow.path_coordinates : [];
+      for (const pt of coords) {
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        const lat = Number(pt[0]);
+        const lng = Number(pt[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+        for (const mp of myPoints) {
+          const dist = map.distance(mp, [lat, lng]);
+          if (dist <= 1500 && dist < closestDistanceMeters) {
+            closestDistanceMeters = dist;
+            alertCoords = { lat, lng };
+          }
+        }
+      }
+    }
+
+    if (!Number.isFinite(closestDistanceMeters) || closestDistanceMeters > 1500) {
+      return;
+    }
+
+    if (typeof notifyTerritoryCaptureAlert === 'function') {
+      await notifyTerritoryCaptureAlert({
+        targetUserId: currentUser.id,
+        attackerName: 'ผู้เล่นอื่น',
+        distanceMeters: closestDistanceMeters,
+        lat: alertCoords?.lat ?? null,
+        lng: alertCoords?.lng ?? null
+      });
+    }
+
+    setTimeout(() => {
+      if (typeof showToast === 'function') {
+        showToast(
+          `⚠️ ตรวจพบการยึดพื้นที่ห่างจากโซนของคุณประมาณ ${Math.round(closestDistanceMeters)} เมตร ภายใน 24 ชม. ที่ผ่านมา!`
+        );
+      }
+    }, 3000);
+  } catch (err) {
+    console.warn('ตรวจสอบการแจ้งเตือนพื้นที่ไม่สำเร็จ:', err);
+  }
 }
 
 // ==========================================
@@ -341,19 +432,12 @@ function executeSideMode(mode) {
 
   if (mode === 'my-area') {
     filterMapTerritories('mine');
-  } else if (mode === 'friends') {
-    showToast('👥 โหมดเพื่อน: กำลังแสดงตำแหน่งและเส้นทางเพื่อน');
   } else if (mode === 'sponsors') {
     filterMapTerritories('sponsors');
-  } else if (mode === 'fog') {
-    toggleFogOfWar();
   } else if (mode === 'map') {
     filterMapTerritories('all');
   } else if (mode === 'boss') {
     filterMapTerritories('boss');
-  } else if (mode === 'code') {
-    switchScreen('screen-sponsors');
-    showToast('📱 เปิดหน้าตรวจสอบ/สแกนโค้ดคูปอง');
   }
 }
 
@@ -439,9 +523,12 @@ function initMap() {
   }).addTo(map);
 
   loadCapturedTerritories('all');
-  renderStrategicLandmarks();
+  //renderStrategicLandmarks();
   loadSponsorNodesOnMap('all');
   subscribeSponsorNodesRealtime('all');
+  if (typeof initDefaultFogOfWar === 'function') {
+    initDefaultFogOfWar();
+  }
   setTimeout(() => map.invalidateSize(), 150);
 }
 
@@ -467,6 +554,9 @@ function updateUserMarker(lat, lng) {
     }).addTo(map);
   } else {
     userMarker.setLatLng([lat, lng]);
+  }
+  if (typeof scheduleFogRefresh === 'function') {
+    scheduleFogRefresh(600);
   }
 }
 
@@ -855,7 +945,7 @@ function resumeTracking() {
   showToast('▶️ ดำเนินกิจกรรมต่อ...');
 }
 
-// 💾 บันทึกข้อมูลลง Supabase เมื่อกดปุ่มจาก Summary Modal (พร้อม Debug Log)
+// 💾 บันทึกข้อมูลลง Supabase เมื่อกดปุ่มจาก Summary Modal (พร้อม Debug Log + กันโกง + พอยต์/XP/แคลน)
 async function executeDatabaseInsert() {
   console.log("🚀 [DEBUG] เริ่มต้นกระบวนการบันทึกข้อมูลลง Supabase...");
 
@@ -872,6 +962,18 @@ async function executeDatabaseInsert() {
   const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
 
   console.log("📊 [DEBUG] สถิติที่จะบันทึก:", { currentDistKm, distanceInMeters, stepsVal, calories, elapsed });
+
+  // 1. ประเมินกันโกงก่อนบันทึกข้อมูลและจ่ายรางวัลทุกประเภท
+  const fairPlay = typeof evaluateJourneyFairPlay === 'function'
+    ? evaluateJourneyFairPlay({
+      distanceKm: currentDistKm,
+      elapsedSec: elapsed,
+      stepsCount: stepsVal
+    })
+    : { passed: true, flags: [], reasons: [], logSummary: null };
+
+  const rawCaptured = typeof isCapturedSuccess !== 'undefined' ? Boolean(isCapturedSuccess) : false;
+  const effectiveCaptured = fairPlay.passed ? rawCaptured : false;
 
   let paceDbStr = '0:00';
   if (currentDistKm > 0.01 && elapsed > 0) {
@@ -895,8 +997,8 @@ async function executeDatabaseInsert() {
     elevation_gain: 0,
     avg_heart_rate: 125,
     path_coordinates: typeof pathCoordinates !== 'undefined' ? [...pathCoordinates] : [],
-    is_captured: typeof isCapturedSuccess !== 'undefined' ? isCapturedSuccess : false,
-    activity_title: (typeof isCapturedSuccess !== 'undefined' && isCapturedSuccess)
+    is_captured: effectiveCaptured,
+    activity_title: effectiveCaptured
       ? 'วิ่งยึดพื้นที่สำเร็จ 👑'
       : 'วิ่งออกกำลังกายทั่วไป 🏃'
   };
@@ -916,29 +1018,51 @@ async function executeDatabaseInsert() {
     }
 
     console.log('✅ [DEBUG] บันทึกสำเร็จ ได้รับข้อมูลตอบกลับ:', data);
-    showToast('✅ บันทึกข้อมูลเรียบร้อย! กำลังเปิดหน้าแต่งรูป...');
 
-    if (typeof addPlayerXP === 'function') {
+    // 2. จ่ายพอยต์แลกรางวัล (คุมเพดานรายวัน)
+    if (typeof grantRewardPointsAndSync === 'function') {
+      await grantRewardPointsAndSync({
+        distanceKm: currentDistKm,
+        isCaptured: effectiveCaptured,
+        isFairPlay: fairPlay.passed
+      });
+    }
+
+    // 3. จ่าย XP ผู้เล่นผ่าน profileModule.js (ยึดระบบ Lv.1-50 เป็นหลัก ไม่ตีกับสูตรเดิม)
+    if (typeof grantUserXpAndSync === 'function') {
+      await grantUserXpAndSync({
+        distanceMeters: distanceInMeters,
+        steps: stepsVal,
+        isCaptured: effectiveCaptured,
+        isFairPlay: fairPlay.passed
+      });
+    } else if (typeof addPlayerXP === 'function' && fairPlay.passed) {
       await addPlayerXP(Math.floor(currentDistKm * 50));
     }
-    if (typeof contributeDistanceToRaidBoss === 'function' && currentDistKm > 0) {
-      await contributeDistanceToRaidBoss(currentDistKm);
-    }
+
+    // 4. จ่ายแต้มสงครามแคลนและ XP แคลน
     if (typeof recordClanWarContribution === 'function') {
       await recordClanWarContribution({
         distanceMeters: distanceInMeters,
         steps: stepsVal,
-        isCaptured: Boolean(isCapturedSuccess)
+        isCaptured: effectiveCaptured,
+        isFairPlay: fairPlay.passed
       });
     }
+
+    if (typeof contributeDistanceToRaidBoss === 'function' && currentDistKm > 0 && fairPlay.passed) {
+      await contributeDistanceToRaidBoss(currentDistKm);
+    }
+
+    if (!fairPlay.passed) {
+      console.warn('🚨 [ANTI-CHEAT LOG]:', fairPlay.logSummary);
+      showToast('⚠️ รอบนี้เข้าข่ายความเร็ว/พิกัดผิดปกติ ระบบจึงงดนับพอยต์ XP และการยึดพื้นที่ชั่วคราว');
+    } else {
+      showToast('✅ บันทึกข้อมูลเรียบร้อย! กำลังเปิดหน้าแต่งรูป...');
+    }
+
     if (typeof loadCapturedTerritories === 'function') {
       loadCapturedTerritories(activeSideMode === 'mine' ? 'mine' : 'all');
-    }
-    if (typeof loadSponsorNodesOnMap === 'function') {
-      await loadSponsorNodesOnMap(
-        activeSideMode === 'sponsors' || activeSideMode === 'boss' ? activeSideMode : 'all',
-        { preserveOpenPopup: true }
-      );
     }
     if (typeof loadSponsorNodesOnMap === 'function') {
       await loadSponsorNodesOnMap(
@@ -1010,6 +1134,251 @@ function openSummaryModal() {
 
   if (typeof openTopLayer === 'function') {
     openTopLayer('summary-modal', 'flex');
+  }
+}
+
+// ==========================================
+// 🛡️ ระบบกันโกงการเดิน/วิ่งหรือขับขี่ยานพาหนะ (Web App Heuristic)
+// ==========================================
+const ANTI_CHEAT_CONFIG = {
+  maxSegmentSpeedKmh: 24,      // ความเร็วช่วงสั้น ๆ เกินเกณฑ์นี้ต่อเนื่อง -> เข้าข่ายยานพาหนะ
+  maxAvgSpeedKmh: 20,          // ความเร็วเฉลี่ยทั้งทริปเกินเกณฑ์นี้ -> เข้าข่ายยานพาหนะ
+  maxJumpMetersPerSec: 12,     // กระโดดข้ามไกลเกินจริงต่อวินาที (Teleport / GPS Jitter)
+  maxGpsAccuracyMeters: 60,    // ความแม่นยำ GPS แย่กว่านี้ ให้ระวังจุดแกว่ง
+  minValidDistanceKm: 0.05,    // ระยะขั้นต่ำสำหรับนับเป็นทริปมีระยะ
+  maxVehicleFlagsToBlock: 2    // จำนวนครั้งที่ความเร็วพุ่งเกินเกณฑ์ช่วงสั้น ๆ ก่อนตั้งธงทริป
+};
+
+let antiCheatTripState = {
+  lastPoint: null, // { lat, lng, timestampMs, accuracy }
+  highSpeedSegments: 0,
+  totalSegments: 0,
+  jumpRejectedSegments: 0,
+  flags: [],
+  reasons: []
+};
+
+function resetAntiCheatState() {
+  antiCheatTripState = {
+    lastPoint: null,
+    highSpeedSegments: 0,
+    totalSegments: 0,
+    jumpRejectedSegments: 0,
+    flags: [],
+    reasons: []
+  };
+}
+
+function addAntiCheatFlag(flagCode, reasonText) {
+  if (!antiCheatTripState.flags.includes(flagCode)) {
+    antiCheatTripState.flags.push(flagCode);
+  }
+  if (reasonText && !antiCheatTripState.reasons.includes(reasonText)) {
+    antiCheatTripState.reasons.push(reasonText);
+  }
+}
+
+// เรียกใน processNewCoordinate(lat, lng, accuracy) เพื่อกรองจุดกระโดดและเช็กความเร็วช่วงสั้น ๆ
+function inspectGpsSegmentAntiCheat(lat, lng, accuracy = null, nowMs = Date.now()) {
+  if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > ANTI_CHEAT_CONFIG.maxGpsAccuracyMeters) {
+    addAntiCheatFlag('POOR_GPS_ACCURACY', `ความแม่นยำ GPS คลาดเคลื่อน (${Math.round(accuracy)} ม.)`);
+  }
+
+  const prev = antiCheatTripState.lastPoint;
+  antiCheatTripState.lastPoint = { lat, lng, timestampMs: nowMs, accuracy };
+
+  if (!prev || !map || typeof map.distance !== 'function') {
+    return { allowDistance: true, segmentKm: 0 };
+  }
+
+  const dtSec = Math.max(0.25, (nowMs - prev.timestampMs) / 1000);
+  const distMeters = map.distance([prev.lat, prev.lng], [lat, lng]);
+  const segmentKm = distMeters / 1000;
+  const speedKmh = (segmentKm / dtSec) * 3600;
+
+  // 1. เช็กจุดกระโดดข้ามไกลเกินจริงในเวลาสั้น (GPS Teleport / Jitter)
+  const maxAllowedMeters = Math.max(25, ANTI_CHEAT_CONFIG.maxJumpMetersPerSec * dtSec);
+  if (dtSec <= 5 && distMeters > maxAllowedMeters && speedKmh > 30) {
+    antiCheatTripState.jumpRejectedSegments += 1;
+    addAntiCheatFlag('GPS_TELEPORT_JUMP', `พิกัดกระโดด ${Math.round(distMeters)} ม. ใน ${dtSec.toFixed(1)} วิ`);
+    return { allowDistance: false, segmentKm: 0 };
+  }
+
+  // 2. เช็กความเร็วช่วงสั้น ๆ (เดิน ~1-7 กม./ชม., วิ่ง ~6-20+ กม./ชม., ยานพาหนะมักเกิน 24 กม./ชม.)
+  if (distMeters >= 3 && dtSec >= 1) {
+    antiCheatTripState.totalSegments += 1;
+    if (speedKmh > ANTI_CHEAT_CONFIG.maxSegmentSpeedKmh) {
+      antiCheatTripState.highSpeedSegments += 1;
+      if (antiCheatTripState.highSpeedSegments >= ANTI_CHEAT_CONFIG.maxVehicleFlagsToBlock) {
+        addAntiCheatFlag(
+          'HIGH_SEGMENT_SPEED',
+          `ตรวจพบความเร็วช่วงสั้น ๆ สูงผิดปกติ (${speedKmh.toFixed(1)} กม./ชม. จำนวน ${antiCheatTripState.highSpeedSegments} ช่วง)`
+        );
+      }
+    }
+  }
+
+  return { allowDistance: true, segmentKm };
+}
+
+// ประเมินภาพรวมทั้งทริปก่อนจ่ายรางวัล / ยึดพื้นที่ / บันทึกแต้ม
+function evaluateJourneyFairPlay({ distanceKm = 0, elapsedSec = 0, stepsCount = 0 }) {
+  const safeDistKm = Math.max(0, Number(distanceKm) || 0);
+  const safeSec = Math.max(0, Number(elapsedSec) || 0);
+  const safeSteps = Math.max(0, Number(stepsCount) || 0);
+
+  const flags = [...antiCheatTripState.flags];
+  const reasons = [...antiCheatTripState.reasons];
+
+  const avgSpeedKmh = safeSec > 0 ? (safeDistKm / (safeSec / 3600)) : 0;
+
+  // เช็กความเร็วเฉลี่ยรวมทั้งทริป
+  if (safeDistKm >= 0.2 && avgSpeedKmh > ANTI_CHEAT_CONFIG.maxAvgSpeedKmh) {
+    if (!flags.includes('HIGH_AVG_SPEED')) flags.push('HIGH_AVG_SPEED');
+    reasons.push(`ความเร็วเฉลี่ยสูงเกินเกณฑ์ (${avgSpeedKmh.toFixed(1)} กม./ชม.)`);
+  }
+
+  // เช็กความสอดคล้องระหว่าง "ระยะทาง GPS" กับ "จำนวนก้าว / เวลา"
+  const distMeters = safeDistKm * 1000;
+  // ระยะทางขยับหลายร้อยเมตรขึ้นไป แต่จำนวนก้าวแทบไม่ขยับ (ปกติเดิน/วิ่ง 1 กม. ~ 900-1,600 ก้าว)
+  if (distMeters >= 300 && safeSteps < distMeters * 0.2) {
+    if (!flags.includes('LOW_STEPS_FOR_DISTANCE')) flags.push('LOW_STEPS_FOR_DISTANCE');
+    reasons.push(`ระยะทาง ${safeDistKm.toFixed(2)} กม. แต่จำนวนก้าวต่ำผิดปกติ (${safeSteps} ก้าว)`);
+  }
+
+  // อยู่กับที่หรือแทบไม่ขยับพิกัด แต่ก้าวขึ้นเอง (เช่น นั่งเขย่ามือ/นั่งรถติด)
+  if (safeSteps >= 150 && distMeters < 20) {
+    if (!flags.includes('STATIONARY_GPS_WITH_STEPS')) flags.push('STATIONARY_GPS_WITH_STEPS');
+    reasons.push(`จำนวนก้าวเพิ่มขึ้น (${safeSteps} ก้าว) แต่พิกัด GPS ขยับน้อยมาก`);
+  }
+
+  const isFair = flags.length === 0;
+  return {
+    passed: isFair,
+    rewardMultiplier: isFair ? 1 : 0,
+    allowCapture: isFair,
+    avgSpeedKmh: Number(avgSpeedKmh.toFixed(2)),
+    flags,
+    reasons,
+    logSummary: {
+      checkedAt: new Date().toISOString(),
+      distanceKm: Number(safeDistKm.toFixed(3)),
+      elapsedSec: safeSec,
+      steps: safeSteps,
+      avgSpeedKmh: Number(avgSpeedKmh.toFixed(2)),
+      highSpeedSegments: antiCheatTripState.highSpeedSegments,
+      jumpRejectedSegments: antiCheatTripState.jumpRejectedSegments,
+      flags,
+      reasons
+    }
+  };
+}
+
+// ==========================================
+// 🪙 ระบบคำนวณพอยต์แลกรางวัล (อิงเรต 10 พอยต์ ≈ 1 บาท & คุมเพดานรายวัน)
+// ==========================================
+const REWARD_POINTS_CONFIG = {
+  pointsPerBaht: 10,          // เรตอ้างอิง: 10 พอยต์ ≈ 1 บาท
+  pointsPerKm: 8,             // เดิน/วิ่ง 1 กม. = 8 พอยต์
+  captureBonusPoints: 15,     // ยึดพื้นที่สำเร็จ = +15 พอยต์
+  dailyCapPoints: 100,        // เพดานพอยต์สูงสุดต่อวัน (ป้องกันพอยต์เฟ้อ)
+  minDistanceForPointsKm: 0.1 // ระยะทางขั้นต่ำ 100 เมตรจึงเริ่มคิดพอยต์
+};
+
+function getTodayPointsStorageKey(userId) {
+  const todayKey = new Date().toISOString().slice(0, 10);
+  return `kaokhet_daily_pts_${userId || 'guest'}_${todayKey}`;
+}
+
+function getEarnedPointsToday(userId) {
+  try {
+    return Math.max(0, Math.floor(Number(localStorage.getItem(getTodayPointsStorageKey(userId)) || 0)));
+  } catch (_) {
+    return 0;
+  }
+}
+
+function recordEarnedPointsToday(userId, addedPoints) {
+  try {
+    const current = getEarnedPointsToday(userId);
+    localStorage.setItem(getTodayPointsStorageKey(userId), String(current + Math.max(0, Math.floor(addedPoints))));
+  } catch (_) { }
+}
+
+function calculateEarnedRewardPoints({ distanceKm = 0, isCaptured = false, isFairPlay = true, userId = null }) {
+  if (!isFairPlay) {
+    return { awardedPoints: 0, rawPoints: 0, cappedOut: false, remainingDailyCap: 0 };
+  }
+
+  const safeKm = Math.max(0, Number(distanceKm) || 0);
+  if (safeKm < REWARD_POINTS_CONFIG.minDistanceForPointsKm && !isCaptured) {
+    return { awardedPoints: 0, rawPoints: 0, cappedOut: false, remainingDailyCap: REWARD_POINTS_CONFIG.dailyCapPoints };
+  }
+
+  const distPts = Math.floor(safeKm * REWARD_POINTS_CONFIG.pointsPerKm);
+  const capturePts = isCaptured ? REWARD_POINTS_CONFIG.captureBonusPoints : 0;
+  const rawPoints = Math.max(0, distPts + capturePts);
+
+  const earnedToday = getEarnedPointsToday(userId);
+  const remainingDailyCap = Math.max(0, REWARD_POINTS_CONFIG.dailyCapPoints - earnedToday);
+  const awardedPoints = Math.min(rawPoints, remainingDailyCap);
+
+  return {
+    awardedPoints,
+    rawPoints,
+    cappedOut: rawPoints > remainingDailyCap,
+    remainingDailyCap: Math.max(0, remainingDailyCap - awardedPoints)
+  };
+}
+
+async function grantRewardPointsAndSync({ distanceKm = 0, isCaptured = false, isFairPlay = true }) {
+  if (!currentUser || !supabaseClient) return 0;
+
+  const calc = calculateEarnedRewardPoints({
+    distanceKm,
+    isCaptured,
+    isFairPlay,
+    userId: currentUser.id
+  });
+
+  if (calc.awardedPoints <= 0) {
+    if (isFairPlay && calc.cappedOut && typeof showToast === 'function') {
+      showToast(`ℹ️ วันนี้คุณเก็บพอยต์แลกรางวัลครบเพดาน ${REWARD_POINTS_CONFIG.dailyCapPoints} พอยต์แล้ว (ยังเก็บ XP และแต้มแคลนได้ต่อ)`);
+    }
+    return 0;
+  }
+
+  try {
+    const { data: row } = await supabaseClient
+      .from('profiles')
+      .select('points')
+      .eq('id', currentUser.id)
+      .maybeSingle();
+
+    const basePoints = typeof row?.points === 'number' ? row.points : (Number(currentProfile?.points) || 0);
+    const nextPoints = Math.max(0, Math.floor(basePoints)) + calc.awardedPoints;
+
+    const { error } = await supabaseClient
+      .from('profiles')
+      .update({ points: nextPoints })
+      .eq('id', currentUser.id);
+
+    if (!error) {
+      currentProfile.points = nextPoints;
+      recordEarnedPointsToday(currentUser.id, calc.awardedPoints);
+      if (typeof updateProfileUI === 'function') {
+        updateProfileUI();
+      }
+      const bahtApprox = (calc.awardedPoints / REWARD_POINTS_CONFIG.pointsPerBaht).toFixed(1);
+      if (typeof showToast === 'function') {
+        showToast(`🪙 ได้รับ +${calc.awardedPoints} Points (~${bahtApprox} บาท) • คงเหลือโควตาวันนี้ ${calc.remainingDailyCap} Pts`);
+      }
+    }
+
+    return calc.awardedPoints;
+  } catch (err) {
+    console.error('grantRewardPointsAndSync error:', err);
+    return 0;
   }
 }
 
@@ -1219,6 +1588,10 @@ async function handleManualNodeCheckIn(campaignId) {
           ? `✅ เช็กอินจุดเรดบอส "${camp.title || 'บอส'}" สำเร็จ! กดเริ่มเดิน/วิ่งเพื่อสะสมระยะทางได้เลย`
           : `✅ เช็กอินป้อมปราการ "${camp.title || 'หน้าร้าน'}" สำเร็จ! พร้อมกดรับสิทธิ์แล้ว`
       );
+    }
+
+    if (typeof scheduleFogRefresh === 'function') {
+      scheduleFogRefresh(200);
     }
 
     if (typeof loadSponsorNodesOnMap === 'function') {
@@ -1800,3 +2173,176 @@ if (document.readyState === 'loading') {
 } else {
   initKaoKhetApp();
 }
+
+//============================
+//ล็อคหน้าจอเข้าโหมดประหยัดพลังงาน
+//============================
+let isPocketLocked = false;
+let pocketWakeLockSentinel = null;
+let pocketSliderInitialized = false;
+
+async function requestPocketWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !pocketWakeLockSentinel) {
+      pocketWakeLockSentinel = await navigator.wakeLock.request('screen');
+      pocketWakeLockSentinel.addEventListener('release', () => {
+        pocketWakeLockSentinel = null;
+      });
+    }
+  } catch (err) {
+    console.warn('Wake Lock ไม่สามารถเปิดใช้งานได้:', err);
+  }
+}
+
+async function releasePocketWakeLock() {
+  try {
+    if (pocketWakeLockSentinel) {
+      await pocketWakeLockSentinel.release();
+      pocketWakeLockSentinel = null;
+    }
+  } catch (_) { }
+}
+
+function syncPocketLockStatsFromMainUI() {
+  const distEl = document.getElementById('pocket-lock-distance');
+  const timeEl = document.getElementById('pocket-lock-duration');
+  const mainDist = document.getElementById('distance-val') || document.getElementById('current-distance');
+  const mainTime = document.getElementById('timer-val') || document.getElementById('current-duration');
+
+  if (distEl && mainDist && mainDist.textContent) {
+    distEl.textContent = mainDist.textContent.trim();
+  }
+  if (timeEl && mainTime && mainTime.textContent) {
+    timeEl.textContent = mainTime.textContent.trim();
+  }
+}
+
+function updatePocketLockMetrics(distanceText, durationText) {
+  if (!isPocketLocked) return;
+  const distEl = document.getElementById('pocket-lock-distance');
+  const timeEl = document.getElementById('pocket-lock-duration');
+  if (distEl && distanceText) distEl.textContent = distanceText;
+  if (timeEl && durationText) timeEl.textContent = durationText;
+}
+
+function resetPocketUnlockSlider() {
+  const thumb = document.getElementById('pocket-unlock-thumb');
+  const fill = document.getElementById('pocket-unlock-fill');
+  const label = document.getElementById('pocket-unlock-label');
+  if (!thumb) return;
+
+  thumb.style.transition = 'transform 0.2s ease-out';
+  thumb.style.transform = 'translateX(0px)';
+  if (fill) {
+    fill.style.transition = 'width 0.2s ease-out';
+    fill.style.width = '0px';
+  }
+  if (label) {
+    label.style.opacity = '1';
+  }
+}
+
+function initPocketUnlockSlider() {
+  if (pocketSliderInitialized) return;
+  const track = document.getElementById('pocket-unlock-track');
+  const thumb = document.getElementById('pocket-unlock-thumb');
+  const fill = document.getElementById('pocket-unlock-fill');
+  const label = document.getElementById('pocket-unlock-label');
+  if (!track || !thumb) return;
+
+  pocketSliderInitialized = true;
+  let dragging = false;
+  let startX = 0;
+  let currentX = 0;
+
+  const getMaxSlide = () => Math.max(0, track.clientWidth - thumb.offsetWidth - 8);
+
+  const onStart = (clientX) => {
+    if (!isPocketLocked) return;
+    dragging = true;
+    startX = clientX - currentX;
+    thumb.style.transition = 'none';
+    if (fill) fill.style.transition = 'none';
+  };
+
+  const onMove = (clientX) => {
+    if (!dragging || !isPocketLocked) return;
+    const maxSlide = getMaxSlide();
+    currentX = Math.max(0, Math.min(clientX - startX, maxSlide));
+    thumb.style.transform = `translateX(${currentX}px)`;
+    if (fill) fill.style.width = `${currentX + thumb.offsetWidth / 2}px`;
+    if (label && maxSlide > 0) {
+      label.style.opacity = String(Math.max(0.15, 1 - (currentX / maxSlide) * 1.1));
+    }
+
+    if (maxSlide > 0 && currentX >= maxSlide * 0.88) {
+      dragging = false;
+      currentX = 0;
+      disablePocketDimLock();
+    }
+  };
+
+  const onEnd = () => {
+    if (!dragging) return;
+    dragging = false;
+    currentX = 0;
+    resetPocketUnlockSlider();
+  };
+
+  thumb.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    thumb.setPointerCapture(e.pointerId);
+    onStart(e.clientX);
+  });
+  thumb.addEventListener('pointermove', (e) => onMove(e.clientX));
+  thumb.addEventListener('pointerup', onEnd);
+  thumb.addEventListener('pointercancel', onEnd);
+}
+
+async function enablePocketDimLock() {
+  const overlay = document.getElementById('pocket-lock-overlay');
+  if (!overlay) return;
+
+  if (overlay.parentElement !== document.body) {
+    document.body.appendChild(overlay);
+  }
+
+  initPocketUnlockSlider();
+  isPocketLocked = true;
+  resetPocketUnlockSlider();
+  syncPocketLockStatsFromMainUI();
+
+  overlay.style.display = 'flex';
+  overlay.style.position = 'fixed';
+  overlay.style.top = '0';
+  overlay.style.left = '0';
+  overlay.style.right = '0';
+  overlay.style.bottom = '0';
+  overlay.style.width = '100vw';
+  overlay.style.height = '100dvh';
+  overlay.style.maxWidth = '100vw';
+  overlay.style.maxHeight = '100dvh';
+  overlay.style.zIndex = '2147483647';
+  overlay.style.isolation = 'isolate';
+
+  await requestPocketWakeLock();
+}
+
+async function disablePocketDimLock() {
+  const overlay = document.getElementById('pocket-lock-overlay');
+  isPocketLocked = false;
+  if (overlay) overlay.style.display = 'none';
+  resetPocketUnlockSlider();
+
+  await releasePocketWakeLock();
+  if (typeof showToast === 'function') {
+    showToast('🔓 ปลดล็อกหน้าจอแล้ว');
+  }
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && isPocketLocked) {
+    await requestPocketWakeLock();
+    syncPocketLockStatsFromMainUI();
+  }
+});

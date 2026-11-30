@@ -260,12 +260,8 @@ async function validateCampaignClaimRules(campaignData) {
     const requiredMinPlayerKm = minPlayerKm > 0 ? minPlayerKm : 1;
 
     const contribKey = `raid_contrib_${currentUser.id}_${campaignData.id}_${todayKey}`;
-    const myContribKm = Number(localStorage.getItem(contribKey) || 0);
-
-    // ถ้าระยะทางสะสมของผู้เล่นในระบบมีอยู่ ให้เช็กเทียบกับระยะทางสะสมของผู้เล่นด้วย
-    const playerTotalKm = typeof totalDistance !== 'undefined'
-      ? Number(totalDistance)
-      : (typeof userTotalDistanceKm !== 'undefined' ? Number(userTotalDistanceKm) : myContribKm);
+    const rawContrib = Number(localStorage.getItem(contribKey));
+    const myContribKm = Number.isFinite(rawContrib) && rawContrib > 0 ? rawContrib : 0;
 
     if (currentKm < requiredTargetKm) {
       return {
@@ -274,11 +270,10 @@ async function validateCampaignClaimRules(campaignData) {
       };
     }
 
-    if (myContribKm < requiredMinPlayerKm || playerTotalKm < requiredMinPlayerKm) {
-      const effectiveDist = Math.min(myContribKm, playerTotalKm);
+    if (myContribKm < requiredMinPlayerKm) {
       return {
         ok: false,
-        message: `📏 ระยะทางสะสมของคุณ (${effectiveDist.toFixed(2)} กม.) ยังไม่ถึงเกณฑ์ขั้นต่ำ ${requiredMinPlayerKm} กม.`
+        message: `📏 ระยะทางสะสมของคุณ (${myContribKm.toFixed(2)} กม.) ยังไม่ถึงเกณฑ์ขั้นต่ำ ${requiredMinPlayerKm} กม.`
       };
     }
   }
@@ -514,6 +509,51 @@ function loadCampaigns(category) {
 }
 
 // ฟังก์ชันดึงข้อมูลแบนเนอร์ร้านค้ามาแสดงผลแบบกริดแนวตั้ง
+async function isSponsorStoreEligible(client, store) {
+  if (!store || !client) return false;
+
+  if (store.is_active === false || store.status === 'revoked' || store.status === 'suspended') {
+    return false;
+  }
+
+  const merchantUserId = store.owner_id || store.user_id || store.merchant_id || null;
+  if (!merchantUserId) {
+    return true;
+  }
+
+  try {
+    const { data: ownerProfile, error: profileErr } = await client
+      .from('profiles')
+      .select('role')
+      .eq('id', merchantUserId)
+      .maybeSingle();
+
+    if (!profileErr && ownerProfile) {
+      const role = String(ownerProfile.role || '').toLowerCase();
+      if (role !== 'merchant' && role !== 'sponsor' && role !== 'admin') {
+        return false;
+      }
+    }
+
+    const { data: latestReq, error: reqErr } = await client
+      .from('merchant_requests')
+      .select('status')
+      .eq('user_id', merchantUserId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!reqErr && latestReq && String(latestReq.status || '').toLowerCase() === 'revoked') {
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('ตรวจสอบสิทธิ์ผู้ประกอบการของร้านไม่สำเร็จ:', err);
+    return true;
+  }
+}
+
 async function loadSponsorBanners() {
   const container = document.getElementById('content-view-container');
   if (!container) return;
@@ -529,18 +569,26 @@ async function loadSponsorBanners() {
   try {
     const { data: stores, error } = await client
       .from('store_profiles')
-      .select('id, store_name, banner_url');
+      .select('*');
 
     if (error) throw error;
 
-    if (!stores || stores.length === 0) {
-      container.innerHTML = `<p style="text-align: center; color: #9ca3af; padding: 20px;">ยังไม่มีข้อมูลร้านค้าหรือสปอนเซอร์ในขณะนี้</p>`;
+    const rawStores = Array.isArray(stores) ? stores : [];
+    const eligibilityChecks = await Promise.all(
+      rawStores.map((store) => isSponsorStoreEligible(client, store))
+    );
+    const eligibleStores = rawStores.filter((_, idx) => eligibilityChecks[idx]);
+
+    activeSponsorsList = eligibleStores;
+
+    if (eligibleStores.length === 0) {
+      container.innerHTML = `<p style="text-align: center; color: #9ca3af; padding: 20px;">ยังไม่มีข้อมูลร้านค้าหรือสปอนเซอร์ที่เปิดใช้งานในขณะนี้</p>`;
       return;
     }
 
     let gridHtml = `<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; padding: 16px;">`;
 
-    stores.forEach(store => {
+    eligibleStores.forEach(store => {
       const bannerImage = store.banner_url || 'default-banner.png';
       const storeName = store.store_name || 'ร้านค้าไม่มีชื่อ';
       const safeStoreId = escapeCampaignHtml(store.id);

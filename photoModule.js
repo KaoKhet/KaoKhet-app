@@ -27,6 +27,7 @@ let studioState = {
     selectedStickerId: null,
     filterCss: 'none',
     hasPhoto: false,
+    photoDataUrl: '',
     activeCategory: 'panel-templates',
 
     // ตำแหน่งและการย่อขยายแยกอิสระ (พื้นหลัง + ชิ้นส่วนต่างๆ)
@@ -207,21 +208,35 @@ function resetStudioPositionAndScale() {
     if (typeof showToast === 'function') showToast('รีเซ็ตตำแหน่งและขนาดเรียบร้อย');
 }
 
-function applyAllStudioTransforms() {
-    const bgLayer = document.getElementById('studio-bg-photo-layer');
-    if (bgLayer) {
-        const bgT = studioState.transforms.bgPhoto || { x: 0, y: 0, scale: 1 };
-        bgLayer.style.transformOrigin = 'center center';
-        bgLayer.style.transform = `translate(${bgT.x}px, ${bgT.y}px) scale(${bgT.scale})`;
-        bgLayer.style.filter = studioState.filterCss || 'none';
+function syncBackgroundLayerVisual(bgLayer) {
+    if (!bgLayer) return;
+
+    const src = studioState.photoDataUrl || studioBgImageObj?.src || '';
+    if (studioState.hasPhoto && src) {
+        bgLayer.style.backgroundImage = `url("${src}")`;
+        bgLayer.style.backgroundSize = 'cover';
+        bgLayer.style.backgroundPosition = 'center center';
+        bgLayer.style.backgroundRepeat = 'no-repeat';
+    } else {
+        bgLayer.style.backgroundImage = 'none';
+        bgLayer.style.backgroundSize = '';
+        bgLayer.style.backgroundPosition = '';
+        bgLayer.style.backgroundRepeat = '';
     }
 
+    const bgT = studioState.transforms.bgPhoto || { x: 0, y: 0, scale: 1 };
+    bgLayer.style.transformOrigin = 'center center';
+    bgLayer.style.transform = `translate(${bgT.x}px, ${bgT.y}px) scale(${bgT.scale})`;
+    bgLayer.style.filter = studioState.filterCss || 'none';
+}
+
+function applyAllStudioTransforms() {
+    const bgLayer = document.getElementById('studio-bg-photo-layer');
+    syncBackgroundLayerVisual(bgLayer);
+
     const bgImg = document.getElementById('studio-bg-photo-img');
-    if (bgImg && studioState.hasPhoto) {
-        bgImg.style.width = '100%';
-        bgImg.style.height = '100%';
-        bgImg.style.objectFit = 'cover';
-        bgImg.style.display = 'block';
+    if (bgImg) {
+        bgImg.style.display = 'none';
     }
 
     const stage = document.getElementById('studio-template-stage');
@@ -599,25 +614,27 @@ function handleStudioPhotoUpload(event) {
 
     const reader = new FileReader();
     reader.onload = function (e) {
+        const dataUrl = e.target.result;
         const img = new Image();
         img.onload = function () {
             studioBgImageObj = img;
-            const imgEl = document.getElementById('studio-bg-photo-img');
-            const emptyHint = document.getElementById('studio-empty-photo-hint');
-            if (imgEl) {
-                imgEl.src = e.target.result;
-                imgEl.style.width = '100%';
-                imgEl.style.height = '100%';
-                imgEl.style.objectFit = 'cover';
-                imgEl.style.display = 'block';
-            }
-            if (emptyHint) emptyHint.style.display = 'none';
+            studioState.photoDataUrl = dataUrl;
             studioState.hasPhoto = true;
             studioState.transforms.bgPhoto = { x: 0, y: 0, scale: 1 };
+
+            const imgEl = document.getElementById('studio-bg-photo-img');
+            if (imgEl) {
+                imgEl.src = '';
+                imgEl.style.display = 'none';
+            }
+
+            const emptyHint = document.getElementById('studio-empty-photo-hint');
+            if (emptyHint) emptyHint.style.display = 'none';
+
             applyAllStudioTransforms();
             if (typeof showToast === 'function') showToast('อัปเดตรูปพื้นหลังแล้ว สามารถใช้ 2 นิ้วย่อ-ขยายได้');
         };
-        img.src = e.target.result;
+        img.src = dataUrl;
     };
     reader.readAsDataURL(file);
     event.target.value = '';
@@ -626,13 +643,22 @@ function handleStudioPhotoUpload(event) {
 function resetStudioBackground() {
     studioBgImageObj = null;
     studioState.hasPhoto = false;
+    studioState.photoDataUrl = '';
+
     const imgEl = document.getElementById('studio-bg-photo-img');
-    const emptyHint = document.getElementById('studio-empty-photo-hint');
     if (imgEl) {
         imgEl.src = '';
         imgEl.style.display = 'none';
     }
+
+    const bgLayer = document.getElementById('studio-bg-photo-layer');
+    if (bgLayer) {
+        bgLayer.style.backgroundImage = 'none';
+    }
+
+    const emptyHint = document.getElementById('studio-empty-photo-hint');
     if (emptyHint) emptyHint.style.display = 'flex';
+
     if (studioState.transforms && studioState.transforms.bgPhoto) {
         studioState.transforms.bgPhoto = { x: 0, y: 0, scale: 1 };
     }
@@ -850,56 +876,26 @@ function renderTemplateGlass() {
 // 6. Canvas Export & Camera Shortcut Modal
 // ============================================================================
 
-function resolveStudioBgSourceElement() {
-    if (studioBgImageObj && studioBgImageObj.complete && studioBgImageObj.naturalWidth > 0) {
-        return studioBgImageObj;
-    }
-    const bgImgEl = document.getElementById('studio-bg-photo-img');
-    if (bgImgEl && bgImgEl.complete && bgImgEl.naturalWidth > 0) {
-        return bgImgEl;
-    }
-    return null;
+function loadImageFromSrc(src) {
+    return new Promise((resolve) => {
+        if (!src) {
+            resolve(null);
+            return;
+        }
+        const img = new Image();
+        if (!String(src).startsWith('data:') && !String(src).startsWith('blob:')) {
+            img.crossOrigin = 'anonymous';
+        }
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+    });
 }
 
-function drawStudioBackgroundCoverToCanvas(ctx, canvasWidth, canvasHeight, scaleFactor) {
-    ctx.save();
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-    const bgImgEl = document.getElementById('studio-bg-photo-img');
-    const sourceEl = resolveStudioBgSourceElement();
-    const hasBgPhoto = Boolean(sourceEl && (studioState.hasPhoto || (bgImgEl && bgImgEl.getAttribute('src'))));
-
-    if (hasBgPhoto && sourceEl) {
-        const imgW = sourceEl.naturalWidth;
-        const imgH = sourceEl.naturalHeight;
-
-        // คำนวณสัดส่วน cover ให้เต็มกรอบโดยไม่บีบสัดส่วนภาพ
-        const coverScale = Math.max(canvasWidth / imgW, canvasHeight / imgH);
-        const drawW = imgW * coverScale;
-        const drawH = imgH * coverScale;
-
-        const bgT = studioState.transforms?.bgPhoto || { x: 0, y: 0, scale: 1 };
-        const userScale = bgT.scale || 1;
-        const offsetX = (bgT.x || 0) * scaleFactor;
-        const offsetY = (bgT.y || 0) * scaleFactor;
-
-        ctx.filter = studioState.filterCss && studioState.filterCss !== 'none'
-            ? studioState.filterCss
-            : 'none';
-
-        ctx.translate(canvasWidth / 2 + offsetX, canvasHeight / 2 + offsetY);
-        ctx.scale(userScale, userScale);
-        ctx.drawImage(sourceEl, -drawW / 2, -drawH / 2, drawW, drawH);
-    }
-
-    ctx.restore();
-}
-
-function generateStudioCanvasBlob() {
+async function generateStudioCanvasBlob() {
     return new Promise(async (resolve) => {
         const previewBox = document.getElementById('share-preview-box');
-        if (!previewBox) {
+        if (!previewBox || typeof html2canvas === 'undefined') {
             resolve(null);
             return;
         }
@@ -908,68 +904,46 @@ function generateStudioCanvasBlob() {
         const prevActiveId = activeStickerId;
         const hintEl = document.getElementById('studio-first-visit-hint');
         const prevHintDisplay = hintEl ? hintEl.style.display : '';
-        const bgImgEl = document.getElementById('studio-bg-photo-img');
-        const prevBgImgDisplay = bgImgEl ? bgImgEl.style.display : '';
-        const sourceEl = resolveStudioBgSourceElement();
+        const bgLayerEl = document.getElementById('studio-bg-photo-layer');
 
         try {
-            if (typeof html2canvas !== 'undefined') {
-                if (hintEl) hintEl.style.display = 'none';
-                if (bgImgEl && sourceEl) {
-                    bgImgEl.style.display = 'none';
-                }
-
-                studioState.selectedStickerId = null;
-                activeStickerId = null;
-                syncStickersTransformsInDOM();
-
-                const rect = previewBox.getBoundingClientRect();
-                const boxWidth = Math.max(1, Math.round(rect.width || previewBox.clientWidth || 360));
-                const boxHeight = Math.max(1, Math.round(rect.height || previewBox.clientHeight || 480));
-                const exportScale = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
-
-                const overlayCanvas = await html2canvas(previewBox, {
-                    scale: exportScale,
-                    width: boxWidth,
-                    height: boxHeight,
-                    windowWidth: document.documentElement.clientWidth,
-                    windowHeight: document.documentElement.clientHeight,
-                    useCORS: true,
-                    allowTaint: true,
-                    backgroundColor: null
-                });
-
-                const finalCanvas = document.createElement('canvas');
-                finalCanvas.width = boxWidth * exportScale;
-                finalCanvas.height = boxHeight * exportScale;
-                const ctx = finalCanvas.getContext('2d');
-
-                drawStudioBackgroundCoverToCanvas(ctx, finalCanvas.width, finalCanvas.height, exportScale);
-                ctx.drawImage(overlayCanvas, 0, 0, finalCanvas.width, finalCanvas.height);
-
-                if (hintEl) hintEl.style.display = prevHintDisplay;
-                if (bgImgEl) {
-                    bgImgEl.style.display = prevBgImgDisplay || (sourceEl ? 'block' : 'none');
-                }
-                studioState.selectedStickerId = prevSelectedId;
-                activeStickerId = prevActiveId;
-                syncStickersTransformsInDOM();
-
-                finalCanvas.toBlob((blob) => resolve(blob), 'image/png', 0.95);
-                return;
+            if (hintEl) hintEl.style.display = 'none';
+            if (bgLayerEl) {
+                syncBackgroundLayerVisual(bgLayerEl);
+                bgLayerEl.style.visibility = 'visible';
+                bgLayerEl.style.display = 'block';
             }
-        } catch (err) {
-            console.error('html2canvas error:', err);
-        }
 
-        if (hintEl) hintEl.style.display = prevHintDisplay;
-        if (bgImgEl) {
-            bgImgEl.style.display = prevBgImgDisplay || (sourceEl ? 'block' : 'none');
+            studioState.selectedStickerId = null;
+            activeStickerId = null;
+            syncStickersTransformsInDOM();
+
+            const rect = previewBox.getBoundingClientRect();
+            const boxWidth = Math.max(1, Math.round(rect.width || previewBox.clientWidth || 360));
+            const boxHeight = Math.max(1, Math.round(rect.height || previewBox.clientHeight || 480));
+            const exportScale = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+
+            const canvas = await html2canvas(previewBox, {
+                scale: exportScale,
+                width: boxWidth,
+                height: boxHeight,
+                windowWidth: document.documentElement.clientWidth,
+                windowHeight: document.documentElement.clientHeight,
+                useCORS: true,
+                allowTaint: true,
+                backgroundColor: '#0f172a'
+            });
+
+            canvas.toBlob((blob) => resolve(blob), 'image/png', 0.95);
+        } catch (err) {
+            console.error('generateStudioCanvasBlob error:', err);
+            resolve(null);
+        } finally {
+            if (hintEl) hintEl.style.display = prevHintDisplay;
+            studioState.selectedStickerId = prevSelectedId;
+            activeStickerId = prevActiveId;
+            syncStickersTransformsInDOM();
         }
-        studioState.selectedStickerId = prevSelectedId;
-        activeStickerId = prevActiveId;
-        syncStickersTransformsInDOM();
-        resolve(null);
     });
 }
 

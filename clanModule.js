@@ -1,17 +1,300 @@
 // ============================================================================
-// 🛡️ clanModule.js — ระบบแคลน การสร้าง/จัดการแคลน และตารางอันดับสงครามแคลน
+// 🛡️ clanModule.js — ระบบแคลน การสร้าง/จัดการแคลน เลเวลแคลน Lv.1-30 และตารางอันดับสงครามแคลน
 // ============================================================================
 
 const CLAN_CREATE_RULES = {
-    minLevel: 5,          // เลเวลขั้นต่ำในการสร้างแคลน
+    minLevel: 10,           // เลเวลขั้นต่ำในการสร้างแคลน
     minDistanceKm: 10.0,   // ระยะทางสะสมขั้นต่ำ (กม.)
-    minJourneys: 5        // จำนวนครั้งที่บันทึกกิจกรรมขั้นต่ำ
+    minJourneys: 5         // จำนวนครั้งที่บันทึกกิจกรรมขั้นต่ำ
 };
+
+const CLAN_MAX_LEVEL = 30;
+
+const CLAN_RANK_TIERS = [
+    {
+        tier: 1,
+        name: 'หน่วยลาดตระเวน',
+        mythicName: 'กิเลนปฐมบท',
+        minLevel: 1,
+        maxLevel: 5,
+        xpPerLevel: 2000,
+        color: '#10b981',
+        bgSoft: 'rgba(16, 185, 129, 0.14)',
+        borderColor: 'rgba(16, 185, 129, 0.45)',
+        beast: 'qilin'
+    },
+    {
+        tier: 2,
+        name: 'กองกำลังท้องถิ่น',
+        mythicName: 'ครุฑพญาเวหา',
+        minLevel: 6,
+        maxLevel: 12,
+        xpPerLevel: 3500,
+        color: '#0284c7',
+        bgSoft: 'rgba(2, 132, 199, 0.14)',
+        borderColor: 'rgba(2, 132, 199, 0.45)',
+        beast: 'garuda'
+    },
+    {
+        tier: 3,
+        name: 'พิทักษ์อาณาเขต',
+        mythicName: 'พญานาคเจ้าสมุทร',
+        minLevel: 13,
+        maxLevel: 20,
+        xpPerLevel: 5500,
+        color: '#7c3aed',
+        bgSoft: 'rgba(124, 58, 237, 0.14)',
+        borderColor: 'rgba(124, 58, 237, 0.45)',
+        beast: 'naga'
+    },
+    {
+        tier: 4,
+        name: 'จอมทัพชิงพื้นที่',
+        mythicName: 'มังกรราชันย์ตำนาน',
+        minLevel: 21,
+        maxLevel: 30,
+        xpPerLevel: 8000,
+        color: '#f59e0b',
+        bgSoft: 'rgba(245, 158, 11, 0.16)',
+        borderColor: 'rgba(245, 158, 11, 0.55)',
+        beast: 'dragon'
+    }
+];
 
 let userClanMembership = null; // { ...clan_members, clan: { ...clans } }
 let activeClanSubTab = 'leaderboard'; // 'leaderboard' | 'my-clan' | 'discover'
 let activeWarSortMode = 'score';      // 'score' | 'distance'
 let cachedEligibleStats = null;
+
+// ============================================================================
+// 0. ระบบคำนวณเลเวลแคลน (Lv.1-Lv.30) และตราสัญลักษณ์สัตว์ในตำนาน (SVG มีมิติ)
+// ============================================================================
+function getClanTierByLevel(level) {
+    const lv = Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(level) || 1));
+    return (
+        CLAN_RANK_TIERS.find(t => lv >= t.minLevel && lv <= t.maxLevel) ||
+        CLAN_RANK_TIERS[CLAN_RANK_TIERS.length - 1]
+    );
+}
+
+function getClanLevelThresholdRange(level) {
+    const lv = Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(level) || 1));
+    if (lv === 1) {
+        return { level: 1, startXp: 0, endXp: 0, reqXp: 0 };
+    }
+
+    let cumulative = 0;
+    for (let current = 2; current <= lv; current++) {
+        const tierInfo = getClanTierByLevel(current);
+        const prevCumulative = cumulative;
+        cumulative += tierInfo.xpPerLevel;
+        if (current === lv) {
+            return {
+                level: lv,
+                startXp: prevCumulative,
+                endXp: cumulative,
+                reqXp: tierInfo.xpPerLevel
+            };
+        }
+    }
+    return { level: 1, startXp: 0, endXp: 0, reqXp: 0 };
+}
+
+function calculateClanLevelState(totalXp) {
+    const safeXp = Math.max(0, Math.floor(Number(totalXp) || 0));
+    let level = 1;
+
+    while (level < CLAN_MAX_LEVEL) {
+        const nextRange = getClanLevelThresholdRange(level + 1);
+        if (safeXp >= nextRange.endXp) {
+            level += 1;
+        } else {
+            break;
+        }
+    }
+
+    const tier = getClanTierByLevel(level);
+    const currentRange = getClanLevelThresholdRange(level);
+
+    if (level >= CLAN_MAX_LEVEL) {
+        return {
+            level: CLAN_MAX_LEVEL,
+            isMaxLevel: true,
+            totalXp: safeXp,
+            tier,
+            currentLevelXp: safeXp - currentRange.startXp,
+            nextLevelXp: 0,
+            nextLevelTotalXp: currentRange.endXp,
+            progressPct: 100
+        };
+    }
+
+    const nextRange = getClanLevelThresholdRange(level + 1);
+    const span = Math.max(1, nextRange.endXp - currentRange.startXp);
+    const earnedInSpan = Math.max(0, safeXp - currentRange.startXp);
+    const progressPct = Math.min(100, Math.max(0, Math.round((earnedInSpan / span) * 100)));
+
+    return {
+        level,
+        isMaxLevel: false,
+        totalXp: safeXp,
+        tier,
+        currentLevelXp: earnedInSpan,
+        nextLevelXp: span,
+        nextLevelTotalXp: nextRange.endXp,
+        progressPct
+    };
+}
+
+function getMythicBeastSvg(beast, primaryColor) {
+    const uid = `${beast}-${String(primaryColor || 'accent').replace(/[^a-zA-Z0-9]/g, '')}`;
+
+    if (beast === 'qilin') {
+        return `
+          <svg viewBox="0 0 56 56" width="30" height="30" aria-hidden="true" style="overflow:visible;">
+            <defs>
+              <linearGradient id="qilin-frame-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#a7f3d0"/>
+                <stop offset="50%" stop-color="${primaryColor}"/>
+                <stop offset="100%" stop-color="#065f46"/>
+              </linearGradient>
+              <radialGradient id="qilin-bg-${uid}" cx="50%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="#1e293b"/>
+                <stop offset="100%" stop-color="#090d16"/>
+              </radialGradient>
+            </defs>
+            <g class="mythic-aura">
+              <polygon points="28,3 48,14 48,42 28,53 8,42 8,14" fill="url(#qilin-bg-${uid})" stroke="url(#qilin-frame-${uid})" stroke-width="2.6"/>
+              <polygon points="28,7.5 44,16.5 44,39.5 28,48.5 12,39.5 12,16.5" fill="none" stroke="rgba(167,243,208,0.28)" stroke-width="1"/>
+            </g>
+            <g class="mythic-body">
+              <path d="M28 10.5 L30.8 16.5" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M17 32 C17 23, 23 18, 30 18 C35 18, 39 21, 40 24.5 L35 27 C34 24.5, 32 23, 29 23 C25.5 23, 23 25.5, 23 29 H30.5 L28.2 33.5 H22.5 L21 41 H16.5 Z" fill="url(#qilin-frame-${uid})"/>
+              <circle cx="32.5" cy="22" r="1.6" fill="#ffffff"/>
+              <circle cx="33" cy="22" r="0.7" fill="#0f172a"/>
+            </g>
+          </svg>
+        `;
+    }
+
+    if (beast === 'garuda') {
+        return `
+          <svg viewBox="0 0 56 56" width="30" height="30" aria-hidden="true" style="overflow:visible;">
+            <defs>
+              <linearGradient id="garuda-frame-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#bae6fd"/>
+                <stop offset="50%" stop-color="${primaryColor}"/>
+                <stop offset="100%" stop-color="#075985"/>
+              </linearGradient>
+              <radialGradient id="garuda-bg-${uid}" cx="50%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="#172554"/>
+                <stop offset="100%" stop-color="#090d16"/>
+              </radialGradient>
+            </defs>
+            <g class="mythic-aura">
+              <path d="M28 3 L49 12.5 L45.5 36.5 L28 53 L10.5 36.5 L7 12.5 Z" fill="url(#garuda-bg-${uid})" stroke="url(#garuda-frame-${uid})" stroke-width="2.6"/>
+              <path d="M28 7.5 L44.5 15 L41.8 34.5 L28 48 L14.2 34.5 L11.5 15 Z" fill="none" stroke="rgba(186,230,253,0.28)" stroke-width="1"/>
+            </g>
+            <g class="mythic-wing-left">
+              <path d="M11 23 C16 16, 22 18, 27 23 C22 27, 17 27, 11 23 Z" fill="#38bdf8"/>
+            </g>
+            <g class="mythic-wing-right">
+              <path d="M45 23 C40 16, 34 18, 29 23 C34 27, 39 27, 45 23 Z" fill="#38bdf8"/>
+            </g>
+            <g class="mythic-body">
+              <path d="M28 12.5 L32 20.5 L28 41.5 L24 20.5 Z" fill="url(#garuda-frame-${uid})"/>
+              <path d="M28 20.5 L33.5 23 L28 25.5 Z" fill="#fde047"/>
+              <circle cx="28" cy="18" r="1.4" fill="#ffffff"/>
+            </g>
+          </svg>
+        `;
+    }
+
+    if (beast === 'naga') {
+        return `
+          <svg viewBox="0 0 56 56" width="30" height="30" aria-hidden="true" style="overflow:visible;">
+            <defs>
+              <linearGradient id="naga-frame-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ddd6fe"/>
+                <stop offset="50%" stop-color="${primaryColor}"/>
+                <stop offset="100%" stop-color="#4c1d95"/>
+              </linearGradient>
+              <radialGradient id="naga-bg-${uid}" cx="50%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="#2e1065"/>
+                <stop offset="100%" stop-color="#090d16"/>
+              </radialGradient>
+            </defs>
+            <g class="mythic-aura">
+              <polygon points="28,2.5 50,17.5 44,43 28,53.5 12,43 6,17.5" fill="url(#naga-bg-${uid})" stroke="url(#naga-frame-${uid})" stroke-width="2.6"/>
+              <polygon points="28,7.5 45,19.5 40.2,40.5 28,48.8 15.8,40.5 11,19.5" fill="none" stroke="rgba(221,214,254,0.28)" stroke-width="1"/>
+            </g>
+            <g class="mythic-body">
+              <path d="M28 13 C33.5 13, 36 16.5, 34.5 20.5 C33 24, 21.5 24, 20 28.5 C18.5 33, 34.5 33, 36 38 C37.2 41.5, 32 44, 26.5 44" fill="none" stroke="url(#naga-frame-${uid})" stroke-width="3.2" stroke-linecap="round"/>
+              <path d="M28 13 C33.5 13, 36 16.5, 34.5 20.5 C33 24, 21.5 24, 20 28.5 C18.5 33, 34.5 33, 36 38 C37.2 41.5, 32 44, 26.5 44" fill="none" stroke="#f3e8ff" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/>
+              <polygon points="28,8.5 31.8,14.5 28,18.5 24.2,14.5" fill="#fde047"/>
+            </g>
+          </svg>
+        `;
+    }
+
+    return `
+      <svg viewBox="0 0 56 56" width="30" height="30" aria-hidden="true" style="overflow:visible;">
+        <defs>
+          <linearGradient id="dragon-gold-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#fef08a"/>
+            <stop offset="48%" stop-color="#f59e0b"/>
+            <stop offset="100%" stop-color="#dc2626"/>
+          </linearGradient>
+          <radialGradient id="dragon-bg-${uid}" cx="50%" cy="32%" r="70%">
+            <stop offset="0%" stop-color="#451a03"/>
+            <stop offset="60%" stop-color="#1c1917"/>
+            <stop offset="100%" stop-color="#09090b"/>
+          </radialGradient>
+        </defs>
+        <g class="mythic-aura">
+          <path d="M28 2.5 L50 13.5 L47.5 38 L28 53.5 L8.5 38 L6 13.5 Z" fill="url(#dragon-bg-${uid})" stroke="url(#dragon-gold-${uid})" stroke-width="2.8"/>
+          <path d="M28 7.5 L45 16 L43 35.5 L28 48 L13 35.5 L11 16 Z" fill="none" stroke="rgba(254,240,138,0.35)" stroke-width="1.1"/>
+        </g>
+        <g class="mythic-crown">
+          <path d="M16.5 13 L21.5 18.5 L28 12 L34.5 18.5 L39.5 13 L36 21 H20 Z" fill="#fde047"/>
+          <circle cx="28" cy="11" r="1.7" fill="#ffffff"/>
+        </g>
+        <g class="mythic-body">
+          <path d="M18 30 C19.5 23.5, 27 22.5, 32.5 26 C37.5 29.5, 37.5 37, 30 40.5 C23.5 43, 17.5 39, 18.5 33" fill="none" stroke="url(#dragon-gold-${uid})" stroke-width="3.2" stroke-linecap="round"/>
+          <circle cx="30.5" cy="28.5" r="1.9" fill="#ffffff"/>
+          <circle cx="31" cy="28.5" r="0.8" fill="#991b1b"/>
+        </g>
+      </svg>
+    `;
+}
+
+function renderClanMythicBadge(level, options = {}) {
+    const lv = Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(level) || 1));
+    const tier = getClanTierByLevel(lv);
+    const size = options.size || 40;
+    const showLabel = Boolean(options.showLabel);
+    const accent = options.accentColor || tier.color;
+
+    const badgeHtml = `
+      <div class="clan-mythic-badge clan-tier-${tier.tier}"
+        title="ขั้น ${tier.tier}: ${escapeHtmlClan(tier.name)} (${escapeHtmlClan(tier.mythicName)}) • Lv.${lv}"
+        style="width:${size}px; height:${size}px; border-radius:13px; background:${tier.bgSoft}; border:1.5px solid ${accent}; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 12px rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.22);">
+        ${getMythicBeastSvg(tier.beast, accent)}
+      </div>
+    `;
+
+    if (!showLabel) return badgeHtml;
+
+    return `
+      <div style="display:inline-flex; align-items:center; gap:8px;">
+        ${badgeHtml}
+        <div>
+          <div style="font-size:11.5px; font-weight:800; color:${tier.color};">ขั้น ${tier.tier}: ${escapeHtmlClan(tier.name)}</div>
+          <div style="font-size:10.5px; color:#64748b;">ตรา${escapeHtmlClan(tier.mythicName)} • Lv.${lv}/${CLAN_MAX_LEVEL}</div>
+        </div>
+      </div>
+    `;
+}
 
 // ============================================================================
 // 1. คำนวณรอบสงครามแคลนประจำสัปดาห์ (ISO Week Key)
@@ -56,9 +339,14 @@ async function initClanSystem() {
             .maybeSingle();
 
         if (!error && memberRow && memberRow.clans && memberRow.clans.is_active) {
+            const levelState = calculateClanLevelState(memberRow.clans.total_xp || 0);
             userClanMembership = {
                 ...memberRow,
-                clan: memberRow.clans
+                clan: {
+                    ...memberRow.clans,
+                    level: levelState.level,
+                    tier: levelState.tier
+                }
             };
             currentClan = memberRow.clans.tag || memberRow.clans.name;
         } else {
@@ -81,15 +369,23 @@ function syncUserClanSummaryBanner() {
 
     if (userClanMembership && userClanMembership.clan) {
         const c = userClanMembership.clan;
+        const levelState = calculateClanLevelState(c.total_xp || 0);
         const roleLabel = userClanMembership.role === 'leader'
             ? 'หัวแคลน'
             : userClanMembership.role === 'co_leader'
                 ? 'รองหัวแคลน'
                 : 'สมาชิก';
         const tagStr = c.tag ? ` [${c.tag}]` : '';
-        displayEl.innerHTML = `${c.emblem || '🛡️'} ${escapeHtmlClan(c.name)}${escapeHtmlClan(tagStr)}`;
+        displayEl.innerHTML = `
+          <span style="display:inline-flex; align-items:center; gap:7px; vertical-align:middle;">
+            ${renderClanMythicBadge(levelState.level, { size: 28, accentColor: c.accent_color || levelState.tier.color })}
+            <span>${escapeHtmlClan(c.name)}${escapeHtmlClan(tagStr)}</span>
+          </span>
+        `;
         displayEl.style.color = c.accent_color || '#16a34a';
-        if (subEl) subEl.textContent = `Lv.${c.level} • ตำแหน่ง: ${roleLabel} • แต้มช่วยทีม ${Number(userClanMembership.contribution_score || 0).toLocaleString()}`;
+        if (subEl) {
+            subEl.textContent = `Lv.${levelState.level} (${levelState.tier.mythicName}) • ${roleLabel} • แต้มช่วยทีม ${Number(userClanMembership.contribution_score || 0).toLocaleString()}`;
+        }
         if (actionBtn) {
             actionBtn.textContent = 'จัดการแคลน';
             actionBtn.onclick = () => switchClanSectionTab('my-clan');
@@ -179,7 +475,7 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
         const orderCol = sortMode === 'distance' ? 'distance_meters' : 'score';
         const { data: rows, error } = await supabaseClient
             .from('clan_war_scores')
-            .select('*, clans(id, name, tag, emblem, accent_color, level, is_active)')
+            .select('*, clans(id, name, tag, emblem, accent_color, level, total_xp, is_active)')
             .eq('war_key', war.warKey)
             .order(orderCol, { ascending: false })
             .limit(30);
@@ -207,6 +503,12 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
 
         container.innerHTML = validRows.map((item, idx) => {
             const c = item.clans;
+            const levelState = calculateClanLevelState(c.total_xp || 0);
+            const displayLevel = c.total_xp !== undefined && c.total_xp !== null
+                ? levelState.level
+                : Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(c.level) || 1));
+            const tierInfo = getClanTierByLevel(displayLevel);
+
             const isMyClan = myClanId && c.id === myClanId;
             const rankBadge = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
             const distKm = ((item.distance_meters || 0) / 1000).toFixed(2);
@@ -221,15 +523,13 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
         <div style="background:${isMyClan ? '#f0fdf4' : '#fff'}; border-radius:14px; padding:12px 14px; margin-bottom:9px; display:flex; justify-content:space-between; align-items:center; border:1.5px solid ${isMyClan ? '#22c55e' : '#f3f4f6'}; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
           <div style="display:flex; align-items:center; gap:10px; min-width:0;">
             <span style="font-size:16px; font-weight:800; min-width:28px; text-align:center; color:#eab308;">${rankBadge}</span>
-            <div style="width:38px; height:38px; border-radius:12px; background:${c.accent_color || '#168039'}20; border:1px solid ${c.accent_color || '#168039'}55; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;">
-              ${c.emblem || '🛡️'}
-            </div>
+            ${renderClanMythicBadge(displayLevel, { size: 40, accentColor: c.accent_color || tierInfo.color })}
             <div style="min-width:0;">
               <div style="font-size:13.5px; font-weight:700; color:#1f2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                 ${escapeHtmlClan(c.name)} ${c.tag ? `<span style="font-size:11px; color:#6b7280;">[${escapeHtmlClan(c.tag)}]</span>` : ''}
                 ${isMyClan ? '<span style="font-size:10px; background:#22c55e; color:#fff; padding:1px 6px; border-radius:8px; margin-left:4px;">ทีมคุณ</span>' : ''}
               </div>
-              <div style="font-size:11px; color:#6b7280;">Lv.${c.level || 1} • ${subMetric}</div>
+              <div style="font-size:11px; color:#6b7280;">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • ${subMetric}</div>
             </div>
           </div>
           <div style="text-align:right; flex-shrink:0; margin-left:8px;">
@@ -362,6 +662,12 @@ async function renderDiscoverAndCreateClanSection() {
     const clansHtml = (clansList || []).length === 0
         ? '<div style="text-align:center; color:#9ca3af; padding:24px;">ยังไม่มีแคลนเปิดรับสมัครในขณะนี้</div>'
         : (clansList || []).map(c => {
+            const levelState = calculateClanLevelState(c.total_xp || 0);
+            const displayLevel = c.total_xp !== undefined && c.total_xp !== null
+                ? levelState.level
+                : Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(c.level) || 1));
+            const tierInfo = getClanTierByLevel(displayLevel);
+
             const memberCount = c.clan_members?.[0]?.count || 0;
             const isFull = memberCount >= (c.max_members || 25);
             const isPending = pendingClanIds.has(c.id);
@@ -389,14 +695,12 @@ async function renderDiscoverAndCreateClanSection() {
             return `
           <div style="background:#fff; border-radius:14px; padding:13px; margin-bottom:10px; border:1px solid #f3f4f6; display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-              <div style="width:42px; height:42px; border-radius:12px; background:${c.accent_color || '#168039'}20; display:flex; align-items:center; justify-content:center; font-size:22px; flex-shrink:0;">
-                ${c.emblem || '🛡️'}
-              </div>
+              ${renderClanMythicBadge(displayLevel, { size: 42, accentColor: c.accent_color || tierInfo.color })}
               <div style="min-width:0;">
                 <div style="font-size:14px; font-weight:700; color:#1f2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                   ${escapeHtmlClan(c.name)} ${c.tag ? `<span style="font-size:11px; color:#6b7280;">[${escapeHtmlClan(c.tag)}]</span>` : ''}
                 </div>
-                <div style="font-size:11px; color:#6b7280;">Lv.${c.level} • สมาชิก ${memberCount}/${c.max_members} คน • ${c.join_mode === 'open' ? 'เปิดรับทันที' : c.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
+                <div style="font-size:11px; color:#6b7280;">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • สมาชิก ${memberCount}/${c.max_members} คน • ${c.join_mode === 'open' ? 'เปิดรับทันที' : c.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
                 ${c.motto ? `<div style="font-size:11px; color:#4b5563; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">"${escapeHtmlClan(c.motto)}"</div>` : ''}
               </div>
             </div>
@@ -456,7 +760,9 @@ async function handleCreateClanSubmit(event) {
                 accent_color: accentColor,
                 join_mode: joinMode,
                 motto,
-                leader_id: currentUser.id
+                leader_id: currentUser.id,
+                level: 1,
+                total_xp: 0
             }])
             .select()
             .single();
@@ -581,6 +887,7 @@ async function renderMyClanSection() {
     }
 
     const clan = userClanMembership.clan;
+    const levelState = calculateClanLevelState(clan.total_xp || 0);
     const myRole = userClanMembership.role;
     const isOfficer = myRole === 'leader' || myRole === 'co_leader';
     const isLeader = myRole === 'leader';
@@ -650,8 +957,9 @@ async function renderMyClanSection() {
             }
         }
 
-        const nextLevelXp = (clan.level || 1) * 2000;
-        const xpProgressPct = Math.min(100, Math.round(((clan.total_xp || 0) % 2000) / 20));
+        const xpLabelRight = levelState.isMaxLevel
+            ? `Lv.${CLAN_MAX_LEVEL} (สูงสุด) • ${levelState.totalXp.toLocaleString()} XP`
+            : `${levelState.currentLevelXp.toLocaleString()} / ${levelState.nextLevelXp.toLocaleString()} XP (รวม ${levelState.totalXp.toLocaleString()})`;
 
         const membersHtml = (members || []).map((m, idx) => {
             const p = profileMap[m.user_id] || {};
@@ -704,12 +1012,11 @@ async function renderMyClanSection() {
       <div style="background:linear-gradient(135deg, ${clan.accent_color || '#168039'} 0%, #0f172a 100%); color:#fff; border-radius:18px; padding:16px; margin-bottom:14px; box-shadow:0 6px 18px rgba(0,0,0,0.12);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
           <div style="display:flex; align-items:center; gap:12px;">
-            <div style="width:48px; height:48px; border-radius:14px; background:rgba(255,255,255,0.16); display:flex; align-items:center; justify-content:center; font-size:26px;">
-              ${clan.emblem || '🛡️'}
-            </div>
+            ${renderClanMythicBadge(levelState.level, { size: 48, accentColor: clan.accent_color || levelState.tier.color })}
             <div>
               <div style="font-size:17px; font-weight:800;">${escapeHtmlClan(clan.name)} ${clan.tag ? `[${escapeHtmlClan(clan.tag)}]` : ''}</div>
-              <div style="font-size:11px; opacity:0.88;">Lv.${clan.level} • สมาชิก ${(members || []).length}/${clan.max_members} คน • โหมด: ${clan.join_mode === 'open' ? 'เปิดรับทุกคน' : clan.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
+              <div style="font-size:11px; opacity:0.9;">Lv.${levelState.level}/${CLAN_MAX_LEVEL} • ขั้น ${levelState.tier.tier}: ${escapeHtmlClan(levelState.tier.name)} (${escapeHtmlClan(levelState.tier.mythicName)})</div>
+              <div style="font-size:11px; opacity:0.82; margin-top:2px;">สมาชิก ${(members || []).length}/${clan.max_members} คน • โหมด: ${clan.join_mode === 'open' ? 'เปิดรับทุกคน' : clan.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
             </div>
           </div>
           <button type="button" onclick="leaveOrDisbandClan()"
@@ -719,12 +1026,12 @@ async function renderMyClanSection() {
         </div>
         ${clan.motto ? `<div style="font-size:12px; opacity:0.92; margin-top:10px; background:rgba(255,255,255,0.1); padding:7px 10px; border-radius:10px;">"${escapeHtmlClan(clan.motto)}"</div>` : ''}
         <div style="margin-top:10px;">
-          <div style="display:flex; justify-content:space-between; font-size:10.5px; opacity:0.85; margin-bottom:4px;">
+          <div style="display:flex; justify-content:space-between; font-size:10.5px; opacity:0.88; margin-bottom:4px;">
             <span>ค่าประสบการณ์แคลน (Clan XP)</span>
-            <span>${Number(clan.total_xp || 0).toLocaleString()} XP (อัปเลเวลถัดไป ${nextLevelXp.toLocaleString()})</span>
+            <span>${xpLabelRight}</span>
           </div>
           <div style="height:6px; background:rgba(255,255,255,0.2); border-radius:999px; overflow:hidden;">
-            <div style="height:100%; width:${xpProgressPct}%; background:#4ade80;"></div>
+            <div style="height:100%; width:${levelState.progressPct}%; background:${levelState.tier.color};"></div>
           </div>
         </div>
       </div>
@@ -855,7 +1162,8 @@ async function leaveOrDisbandClan() {
 // ============================================================================
 // 8. บันทึกแต้มสงครามแคลนอัตโนมัติหลังวิ่งเสร็จ (เรียกจาก executeDatabaseInsert)
 // ============================================================================
-function calculateClanWarPoints({ distanceMeters = 0, steps = 0, isCaptured = false }) {
+function calculateClanWarPoints({ distanceMeters = 0, steps = 0, isCaptured = false, isFairPlay = true }) {
+    if (!isFairPlay) return 0; // ไม่ผ่านเกณฑ์กันโกง -> งดบวกแต้มสงครามแคลน
     const distPoints = Math.floor((Number(distanceMeters) || 0) / 10); // ทุก 10 เมตร = 1 แต้ม
     const stepPoints = Math.floor((Number(steps) || 0) / 100);         // ทุก 100 ก้าว = 1 แต้ม
     const captureBonus = isCaptured ? 250 : 0;                         // ยึดพื้นที่สำเร็จ +250 แต้ม
@@ -893,14 +1201,14 @@ async function recordClanWarContribution({ distanceMeters = 0, steps = 0, isCapt
             })
             .eq('id', userClanMembership.id);
 
-        // 2. อัปเดต XP และเลเวลแคลนใน clans
+        // 2. อัปเดต XP และเลเวลแคลนใน clans (ตัน Lv.30, ค้างไม่ลดลง)
         const nextClanXp = (Number(clan.total_xp) || 0) + earnedPoints;
-        const nextClanLevel = Math.floor(nextClanXp / 2000) + 1;
+        const nextLevelState = calculateClanLevelState(nextClanXp);
         await supabaseClient
             .from('clans')
             .update({
                 total_xp: nextClanXp,
-                level: nextClanLevel
+                level: nextLevelState.level
             })
             .eq('id', clan.id);
 

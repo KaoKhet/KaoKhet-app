@@ -5,20 +5,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>โปรไฟล์ร้านค้า / สปอนเซอร์</title>
-    <!-- นำเข้า Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Supabase JS Client -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 
 <body class="bg-gray-50 text-gray-800 min-h-screen flex flex-col justify-between">
 
     <!-- ส่วนเนื้อหาหลัก -->
-    <main class="max-w-3xl w-full mx-auto bg-white shadow-sm min-h-screen pb-28">
+    <main id="store-profile-main" class="max-w-3xl w-full mx-auto bg-white shadow-sm min-h-screen pb-28">
         <!-- แบนเนอร์ร้านค้า -->
         <div class="relative w-full h-48 sm:h-64 bg-gray-200">
             <img id="profile-banner" src="" alt="Store Banner" class="w-full h-full object-cover">
-            <!-- แก้ไขปุ่ม Back ให้กลับไปที่หน้ารายชื่อร้านค้า/สปอนเซอร์ทันที -->
             <button onclick="goBackToSponsorList()"
                 class="absolute top-4 left-4 bg-black/50 text-white px-3 py-1.5 rounded-full text-sm backdrop-blur-sm hover:bg-black/70 transition">
                 ← กลับหน้าร้านค้า
@@ -46,14 +43,14 @@
                     class="text-xs bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full font-medium"></span>
             </div>
             <div id="store-campaigns-list" class="space-y-6">
-                <!-- รายการแคมเปญจะถูกเติมเข้ามาตรงนี้ด้วย JavaScript -->
                 <p class="text-gray-400 text-sm">กำลังโหลดแคมเปญ...</p>
             </div>
         </div>
     </main>
 
-    <!-- ส่วนปุ่มดำเนินการด้านล่าง (Footer Action Buttons - เหลือเฉพาะปุ่มนำทางหลัก) -->
-    <footer class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 shadow-lg z-50">
+    <!-- ส่วนปุ่มดำเนินการด้านล่าง -->
+    <footer id="store-profile-footer"
+        class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 shadow-lg z-40">
         <div class="max-w-3xl mx-auto flex gap-3">
             <button id="btn-navigate" onclick="openGoogleMaps()"
                 class="w-full bg-blue-600 text-white py-3 rounded-xl font-medium shadow hover:bg-blue-700 transition flex items-center justify-center gap-1.5">
@@ -62,7 +59,26 @@
         </div>
     </footer>
 
-    <!-- Script สำหรับดึงข้อมูลแบบไดนามิก -->
+    <!-- ป๊อปอัปแจ้งเตือนและยืนยันมาตรฐานของแอป -->
+    <div id="app-dialog-backdrop"
+        class="fixed inset-0 bg-black/50 backdrop-blur-[1px] hidden items-center justify-center p-4 z-50">
+        <div id="app-dialog-box"
+            class="bg-white w-full max-w-sm rounded-2xl shadow-xl border border-gray-100 p-5 transform transition-all">
+            <div class="flex items-start gap-3">
+                <div id="app-dialog-icon"
+                    class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg shrink-0">
+                    ℹ️
+                </div>
+                <div class="flex-1 min-w-0">
+                    <h3 id="app-dialog-title" class="text-base font-bold text-gray-900">แจ้งเตือน</h3>
+                    <p id="app-dialog-message" class="text-sm text-gray-600 mt-1 leading-relaxed whitespace-pre-line">
+                    </p>
+                </div>
+            </div>
+            <div id="app-dialog-actions" class="mt-5 flex justify-end gap-2.5"></div>
+        </div>
+    </div>
+
     <script>
         const SUPABASE_URL = 'https://gnkfvgikmbbudvkblcnx.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_y7mJl9_LvLkKPOrInpoucg_BN7xR3UI';
@@ -70,13 +86,91 @@
 
         let currentStoreData = null;
         let currentCampaigns = [];
+        let isStoreAccessRevoked = false;
 
-        // ฟังก์ชันกำหนดเส้นทางกลับไปยังหน้ารายชื่อร้านค้า/สปอนเซอร์
         function goBackToSponsorList() {
             window.location.href = 'index.html?tab=sponsor';
         }
 
-        // ฟังก์ชันช่วยจัดรูปแบบวันที่
+        // ป๊อปอัปแจ้งเตือนแบบมาตรฐานแอป (แทน alert)
+        function showAppAlert(message, { title = 'แจ้งเตือน', icon = 'ℹ️', confirmText = 'ตกลง', onClose = null } = {}) {
+            return new Promise((resolve) => {
+                const backdrop = document.getElementById('app-dialog-backdrop');
+                const titleEl = document.getElementById('app-dialog-title');
+                const msgEl = document.getElementById('app-dialog-message');
+                const iconEl = document.getElementById('app-dialog-icon');
+                const actionsEl = document.getElementById('app-dialog-actions');
+
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+                iconEl.textContent = icon;
+                iconEl.className = 'w-10 h-10 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center text-lg shrink-0';
+
+                actionsEl.innerHTML = `
+                    <button id="app-dialog-ok-btn"
+                        class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition">
+                        ${confirmText}
+                    </button>
+                `;
+
+                backdrop.classList.remove('hidden');
+                backdrop.classList.add('flex');
+
+                const closeDialog = () => {
+                    backdrop.classList.add('hidden');
+                    backdrop.classList.remove('flex');
+                    resolve();
+                    if (typeof onClose === 'function') onClose();
+                };
+
+                document.getElementById('app-dialog-ok-btn').onclick = closeDialog;
+            });
+        }
+
+        // ป๊อปอัปยืนยันแบบมาตรฐานแอป (แทน confirm)
+        function showAppConfirm(message, {
+            title = 'ยืนยันการทำรายการ',
+            icon = '🎁',
+            confirmText = 'ยืนยัน',
+            cancelText = 'ยกเลิก'
+        } = {}) {
+            return new Promise((resolve) => {
+                const backdrop = document.getElementById('app-dialog-backdrop');
+                const titleEl = document.getElementById('app-dialog-title');
+                const msgEl = document.getElementById('app-dialog-message');
+                const iconEl = document.getElementById('app-dialog-icon');
+                const actionsEl = document.getElementById('app-dialog-actions');
+
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+                iconEl.textContent = icon;
+                iconEl.className = 'w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg shrink-0';
+
+                actionsEl.innerHTML = `
+                    <button id="app-dialog-cancel-btn"
+                        class="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 text-sm font-medium hover:bg-gray-200 transition">
+                        ${cancelText}
+                    </button>
+                    <button id="app-dialog-confirm-btn"
+                        class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition">
+                        ${confirmText}
+                    </button>
+                `;
+
+                backdrop.classList.remove('hidden');
+                backdrop.classList.add('flex');
+
+                const finish = (result) => {
+                    backdrop.classList.add('hidden');
+                    backdrop.classList.remove('flex');
+                    resolve(result);
+                };
+
+                document.getElementById('app-dialog-cancel-btn').onclick = () => finish(false);
+                document.getElementById('app-dialog-confirm-btn').onclick = () => finish(true);
+            });
+        }
+
         function formatDateThai(dateStr) {
             if (!dateStr) return null;
             const d = new Date(dateStr);
@@ -88,23 +182,115 @@
             });
         }
 
-        // ฟังก์ชันเปิด Google Maps นำทาง
         function navigateToCoords(lat, lng) {
             if (lat && lng) {
                 window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`, '_blank');
             } else {
-                alert('ยังไม่มีข้อมูลพิกัดสำหรับตำแหน่งนี้');
+                showAppAlert('ยังไม่มีข้อมูลพิกัดสำหรับตำแหน่งนี้', { title: 'ไม่พบพิกัด', icon: '📍' });
             }
         }
 
+        // ตรวจสอบว่าผู้ประกอบการของร้านนี้ยังมีสิทธิ์ใช้งานอยู่หรือไม่
+        async function verifyMerchantPermission(store) {
+            if (!store) return false;
+
+            if (store.is_active === false || store.status === 'revoked' || store.status === 'suspended') {
+                return false;
+            }
+
+            const merchantUserId = store.owner_id || store.user_id || store.merchant_id || null;
+            if (!merchantUserId) {
+                return true;
+            }
+
+            const { data: ownerProfile, error: profileErr } = await supabaseClient
+                .from('profiles')
+                .select('role')
+                .eq('id', merchantUserId)
+                .maybeSingle();
+
+            if (!profileErr && ownerProfile) {
+                const role = String(ownerProfile.role || '').toLowerCase();
+                if (role !== 'merchant' && role !== 'sponsor' && role !== 'admin') {
+                    return false;
+                }
+            }
+
+            const { data: latestReq, error: reqErr } = await supabaseClient
+                .from('merchant_requests')
+                .select('status')
+                .eq('user_id', merchantUserId)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+
+            if (!reqErr && latestReq && String(latestReq.status || '').toLowerCase() === 'revoked') {
+                return false;
+            }
+
+            return true;
+        }
+
+        function renderRevokedStoreState(storeName = 'ร้านค้านี้') {
+            isStoreAccessRevoked = true;
+            document.getElementById('profile-store-name').innerText = storeName;
+            document.getElementById('profile-store-desc').innerText = 'ผู้ประกอบการของร้านนี้ถูกยกเลิกสิทธิ์การใช้งานแล้ว';
+            document.getElementById('campaign-count-badge').innerText = '0 รายการ';
+
+            const navBtn = document.getElementById('btn-navigate');
+            if (navBtn) {
+                navBtn.disabled = true;
+                navBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+
+            document.getElementById('store-campaigns-list').innerHTML = `
+                <div class="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center">
+                    <div class="text-2xl mb-2">🚫</div>
+                    <h3 class="text-base font-bold text-rose-900">ร้านค้าถูกยกเลิกสิทธิ์ผู้ประกอบการ</h3>
+                    <p class="text-xs text-rose-700 mt-1">ไม่สามารถเข้าถึงแคมเปญหรือรับสิทธิ์จากร้านนี้ได้อีกต่อไป</p>
+                    <button onclick="goBackToSponsorList()"
+                        class="mt-4 inline-flex items-center gap-1.5 bg-rose-600 text-white px-4 py-2 rounded-xl text-xs font-semibold hover:bg-rose-700 transition">
+                        <span>← กลับไปหน้ารายชื่อร้านค้า</span>
+                    </button>
+                </div>
+            `;
+
+            showAppAlert(
+                'สิทธิ์ของผู้ประกอบการร้านนี้ถูกยกเลิกแล้ว ระบบจะนำคุณกลับไปยังหน้ารายชื่อร้านค้า',
+                {
+                    title: 'สิทธิ์ผู้ประกอบการถูกยกเลิก',
+                    icon: '🚫',
+                    confirmText: 'กลับหน้าร้านค้า',
+                    onClose: goBackToSponsorList
+                }
+            );
+        }
+
         async function claimCampaignReward(campaignId, pointsCost, campaignTitle) {
-            if (!confirm(`คุณต้องการใช้ ${pointsCost} พอยต์ เพื่อรับสิทธิ์แคมเปญ "${campaignTitle}" ใช่หรือไม่?`)) {
+            if (isStoreAccessRevoked) {
+                await showAppAlert('ร้านค้านี้ถูกยกเลิกสิทธิ์ผู้ประกอบการแล้ว ไม่สามารถรับสิทธิ์ได้', {
+                    title: 'ไม่สามารถทำรายการได้',
+                    icon: '🚫'
+                });
                 return;
             }
+
+            const allowed = await verifyMerchantPermission(currentStoreData);
+            if (!allowed) {
+                renderRevokedStoreState(currentStoreData?.store_name);
+                return;
+            }
+
+            const confirmed = await showAppConfirm(
+                `คุณต้องการใช้ ${Number(pointsCost).toLocaleString()} พอยต์ เพื่อรับสิทธิ์แคมเปญ "${campaignTitle}" ใช่หรือไม่?`,
+                { title: 'ยืนยันการแลกสิทธิ์' }
+            );
+            if (!confirmed) return;
 
             let pointsDeducted = false;
             let previousPoints = 0;
             let claimInserted = false;
+            let activeUserId = null;
 
             try {
                 const { data: { session }, error: sessionError } = await supabaseClient.auth.getSession();
@@ -112,11 +298,14 @@
 
                 const user = session?.user;
                 if (!user) {
-                    alert('กรุณาเข้าสู่ระบบก่อนทำรายการ');
+                    await showAppAlert('กรุณาเข้าสู่ระบบก่อนทำรายการ', {
+                        title: 'ต้องเข้าสู่ระบบ',
+                        icon: '🔐'
+                    });
                     return;
                 }
+                activeUserId = user.id;
 
-                // 1. ดึงข้อมูลแคมเปญและพอยต์ปัจจุบัน
                 const { data: campaignData, error: campErr } = await supabaseClient
                     .from('campaigns')
                     .select('total_limit, claimed_count, points_cost, title, reward_details')
@@ -129,7 +318,10 @@
                 const claimedCount = campaignData.claimed_count ?? 0;
 
                 if (claimedCount >= totalLimit) {
-                    alert('สิทธิ์แคมเปญนี้เต็มแล้วครับ');
+                    await showAppAlert('สิทธิ์แคมเปญนี้เต็มแล้วครับ', {
+                        title: 'สิทธิ์เต็มแล้ว',
+                        icon: '🎟️'
+                    });
                     return;
                 }
 
@@ -144,11 +336,13 @@
                 previousPoints = currentPoints;
 
                 if (currentPoints < cost) {
-                    alert(`แต้มไม่พอครับ (ต้องการ ${cost} พอยต์ / มีอยู่ ${currentPoints} พอยต์)`);
+                    await showAppAlert(
+                        `แต้มไม่พอครับ (ต้องการ ${Number(cost).toLocaleString()} พอยต์ / มีอยู่ ${Number(currentPoints).toLocaleString()} พอยต์)`,
+                        { title: 'พอยต์ไม่เพียงพอ', icon: '🪙' }
+                    );
                     return;
                 }
 
-                // 2. หักพอยต์ใน profiles
                 const newPoints = currentPoints - cost;
                 const { error: updPointsErr } = await supabaseClient
                     .from('profiles')
@@ -157,14 +351,12 @@
                 if (updPointsErr) throw updPointsErr;
                 pointsDeducted = true;
 
-                // 3. บันทึกการรับสิทธิ์ใน campaign_claims
                 const { error: claimErr } = await supabaseClient
                     .from('campaign_claims')
                     .insert([{ campaign_id: campaignId, user_id: user.id }]);
                 if (claimErr) throw claimErr;
                 claimInserted = true;
 
-                // 4. สร้างรหัสและบันทึกลงตาราง user_coupons เพื่อให้ loadMyCoupons ดึงไปแสดงในกระเป๋า
                 const couponCode = 'KAOKHET-' + Math.random().toString(36).substring(2, 8).toUpperCase();
                 const { error: couponErr } = await supabaseClient
                     .from('user_coupons')
@@ -176,32 +368,43 @@
                     }]);
                 if (couponErr) throw couponErr;
 
-                // 5. อัปเดตจำนวนที่ถูกใช้ไปใน campaigns
                 const { error: updCampErr } = await supabaseClient
                     .from('campaigns')
                     .update({ claimed_count: claimedCount + 1 })
                     .eq('id', campaignId);
                 if (updCampErr) throw updCampErr;
 
-                alert(`🎉 รับสิทธิ์แคมเปญ "${campaignTitle}" สำเร็จ! หัก ${cost} พอยต์ (คงเหลือ ${newPoints} พอยต์)`);
+                await showAppAlert(
+                    `รับสิทธิ์แคมเปญ "${campaignTitle}" สำเร็จ!\nหัก ${Number(cost).toLocaleString()} พอยต์ (คงเหลือ ${Number(newPoints).toLocaleString()} พอยต์)`,
+                    { title: 'แลกสิทธิ์สำเร็จ', icon: '🎉' }
+                );
                 await loadStoreProfile();
 
             } catch (err) {
-                // rollback ถ้าพลาดกลางทาง
-                if (claimInserted) {
-                    await supabaseClient.from('campaign_claims').delete().eq('user_id', (await supabaseClient.auth.getSession()).data.session?.user?.id).eq('campaign_id', campaignId);
+                if (claimInserted && activeUserId) {
+                    await supabaseClient
+                        .from('campaign_claims')
+                        .delete()
+                        .eq('user_id', activeUserId)
+                        .eq('campaign_id', campaignId);
                 }
-                if (pointsDeducted) {
-                    const uid = (await supabaseClient.auth.getSession()).data.session?.user?.id;
-                    if (uid) {
-                        await supabaseClient.from('profiles').update({ points: previousPoints }).eq('id', uid);
-                    }
+                if (pointsDeducted && activeUserId) {
+                    await supabaseClient
+                        .from('profiles')
+                        .update({ points: previousPoints })
+                        .eq('id', activeUserId);
                 }
                 console.error('Error claiming campaign:', err);
                 if (err?.code === '23505') {
-                    alert('คุณรับสิทธิ์แคมเปญนี้ไปแล้วครับ');
+                    await showAppAlert('คุณรับสิทธิ์แคมเปญนี้ไปแล้วครับ', {
+                        title: 'รับสิทธิ์แล้ว',
+                        icon: '✅'
+                    });
                 } else {
-                    alert('เกิดข้อผิดพลาดในการรับสิทธิ์: ' + (err.message || 'กรุณาลองใหม่อีกครั้ง'));
+                    await showAppAlert(
+                        'เกิดข้อผิดพลาดในการรับสิทธิ์: ' + (err.message || 'กรุณาลองใหม่อีกครั้ง'),
+                        { title: 'ทำรายการไม่สำเร็จ', icon: '⚠️' }
+                    );
                 }
             }
         }
@@ -211,12 +414,15 @@
             const storeId = urlParams.get('id');
 
             if (!storeId) {
-                alert('ไม่พบรหัสร้านค้า');
+                await showAppAlert('ไม่พบรหัสร้านค้า', {
+                    title: 'ไม่พบข้อมูล',
+                    icon: '⚠️',
+                    onClose: goBackToSponsorList
+                });
                 return;
             }
 
             try {
-                // 1. ดึงข้อมูลโปรไฟล์ร้าน
                 const { data: store, error: storeError } = await supabaseClient
                     .from('store_profiles')
                     .select('*')
@@ -231,6 +437,12 @@
 
                 currentStoreData = store;
 
+                const hasPermission = await verifyMerchantPermission(store);
+                if (!hasPermission) {
+                    renderRevokedStoreState(store.store_name);
+                    return;
+                }
+
                 if (store.banner_url) {
                     document.getElementById('profile-banner').src = store.banner_url;
                 }
@@ -243,11 +455,14 @@
                     catEl.classList.remove('hidden');
                 }
 
-                // 2. ดึงแคมเปญของร้านค้านี้
                 const { data: campaigns, error: campError } = await supabaseClient
                     .from('campaigns')
                     .select('*')
                     .eq('sponsor_id', storeId);
+
+                if (campError) {
+                    console.error('Error fetching campaigns:', campError);
+                }
 
                 const campContainer = document.getElementById('store-campaigns-list');
                 const countBadge = document.getElementById('campaign-count-badge');
@@ -367,16 +582,15 @@
                             </div>
                         ` : '';
 
-                        // ย้ายปุ่มรับสิทธิ์เข้ามาไว้ในการ์ดแคมเปญ พร้อมส่ง ID และข้อมูลไปประมวลผล
+                        const safeTitle = String(title).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                         const claimButtonHtml = `
                             <div class="mt-4 pt-3 border-t border-gray-100">
-                                <button onclick="claimCampaignReward('${campaignId}', ${pointsCost}, '${title.replace(/'/g, "\\'")}')" class="w-full bg-emerald-600 text-white py-2.5 rounded-xl text-sm font-medium shadow hover:bg-emerald-700 transition flex items-center justify-center gap-1.5">
+                                <button onclick="claimCampaignReward('${campaignId}', ${pointsCost}, '${safeTitle}')" class="w-full bg-emerald-600 text-white py-2.5 rounded-xl text-sm font-medium shadow hover:bg-emerald-700 transition flex items-center justify-center gap-1.5">
                                     <span>🎉</span> <span>ร่วมแคมเปญ / ใช้ ${Number(pointsCost).toLocaleString()} พอยต์แลกสิทธิ์</span>
                                 </button>
                             </div>
                         `;
 
-                        // ประกอบการ์ดแคมเปญสมบูรณ์
                         campContainer.innerHTML += `
                             <article class="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
                                 ${imageHtml}
@@ -410,10 +624,22 @@
 
             } catch (err) {
                 console.error('เกิดข้อผิดพลาดในการโหลดโปรไฟล์:', err);
+                await showAppAlert('เกิดข้อผิดพลาดในการโหลดข้อมูลร้านค้า', {
+                    title: 'แจ้งเตือน',
+                    icon: '⚠️'
+                });
             }
         }
 
-        function openGoogleMaps() {
+        async function openGoogleMaps() {
+            if (isStoreAccessRevoked) {
+                await showAppAlert('ร้านค้านี้ถูกยกเลิกสิทธิ์ผู้ประกอบการแล้ว', {
+                    title: 'ไม่สามารถนำทางได้',
+                    icon: '🚫'
+                });
+                return;
+            }
+
             if (currentStoreData && currentStoreData.lat && currentStoreData.lng) {
                 navigateToCoords(currentStoreData.lat, currentStoreData.lng);
             } else if (currentCampaigns.length > 0) {
@@ -422,9 +648,9 @@
                     navigateToCoords(campWithCoords.lat ?? campWithCoords.latitude, campWithCoords.lng ?? campWithCoords.longitude);
                     return;
                 }
-                alert('ยังไม่มีข้อมูลพิกัดของร้านค้านี้');
+                await showAppAlert('ยังไม่มีข้อมูลพิกัดของร้านค้านี้', { title: 'ไม่พบพิกัด', icon: '📍' });
             } else {
-                alert('ยังไม่มีข้อมูลพิกัดของร้านค้านี้');
+                await showAppAlert('ยังไม่มีข้อมูลพิกัดของร้านค้านี้', { title: 'ไม่พบพิกัด', icon: '📍' });
             }
         }
 

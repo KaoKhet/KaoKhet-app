@@ -54,6 +54,8 @@
         <span id="top-location-text">ตำแหน่งปัจจุบัน</span>
       </button>
       <div class="top-actions">
+        <button type="button" id="btn-toggle-sound" class="top-icon-btn" onclick="toggleSoundEnabled()"
+          title="เปิด/ปิดเสียงแอป">🔊</button>
         <button type="button" class="top-icon-btn" onclick="openNotificationsModal()" title="การแจ้งเตือน">
           🔔
           <span id="notification-badge" class="top-badge" style="display:none;">0</span>
@@ -129,29 +131,17 @@
         <span class="menu-item-label">พื้นที่ของฉัน</span>
         <button type="button" class="menu-item-icon">👤</button>
       </div>
-      <div class="menu-item" style="--i: 2;" data-mode="friends">
-        <span class="menu-item-label">เพื่อน</span>
-        <button type="button" class="menu-item-icon">👥</button>
-      </div>
-      <div class="menu-item" style="--i: 3;" data-mode="sponsors">
+      <div class="menu-item" style="--i: 2;" data-mode="sponsors">
         <span class="menu-item-label">สปอนเซอร์</span>
         <button type="button" class="menu-item-icon">🏪</button>
       </div>
-      <div class="menu-item" style="--i: 4;" data-mode="fog">
-        <span class="menu-item-label">หมอกสำรวจ</span>
-        <button type="button" class="menu-item-icon">🌫️</button>
-      </div>
-      <div class="menu-item active" style="--i: 5;" data-mode="map">
+      <div class="menu-item" style="--i: 4;" data-mode="map">
         <span class="menu-item-label">โหมดแผนที่</span>
         <button type="button" class="menu-item-icon">🗺️</button>
       </div>
-      <div class="menu-item" style="--i: 6;" data-mode="boss">
+      <div class="menu-item" style="--i: 5;" data-mode="boss">
         <span class="menu-item-label">โหมดบอสแมพ</span>
         <button type="button" class="menu-item-icon">👑</button>
-      </div>
-      <div class="menu-item" style="--i: 7;" data-mode="code">
-        <span class="menu-item-label">โหมดโค้ด</span>
-        <button type="button" class="menu-item-icon">📱</button>
       </div>
     </div>
 
@@ -196,9 +186,56 @@
         <div class="controls-row">
           <button type="button" id="music-btn" class="icon-btn" onclick="openMusicWidget()" title="เพลง">🎵</button>
           <button type="button" id="start-btn" class="main-action-btn">KAOKHET</button>
-          <button type="button" id="camera-btn" class="icon-btn" onclick="openCameraShortcutModal()"
-            title="ถ่ายภาพ &amp; แนบสถิติ">📸</button>
+          <button type="button" id="btn-pocket-lock" class="icon-btn" onclick="enablePocketDimLock()"
+            title="ล็อกหน้าจอ & ประหยัดพลังงาน">
+            🔒
+          </button>
         </div>
+
+        <!-- ชั้นล็อกหน้าจอแบบดิมประหยัดพลังงาน + สไลด์ปลดล็อก -->
+        <div id="pocket-lock-overlay"
+          style="display:none; position:fixed; inset:0; z-index:100000; background:rgba(3, 7, 18, 0.96); color:#f8fafc; flex-direction:column; align-items:center; justify-content:space-between; padding:44px 24px 42px; user-select:none; -webkit-user-select:none; touch-action:none;">
+          <div style="text-align:center;">
+            <div
+              style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(15, 118, 110, 0.22); border:1px solid rgba(45, 212, 191, 0.35); color:#5eead4; font-size:11.5px; font-weight:700;">
+              🔋 โหมดล็อกกันทัช & ประหยัดพลังงาน
+            </div>
+            <div style="font-size:12px; color:#94a3b8; margin-top:8px;">
+              ระบบกำลังบันทึกเส้นทางและระยะทางต่อเนื่อง
+            </div>
+          </div>
+
+          <div style="text-align:center; width:100%; max-width:300px;">
+            <div style="font-size:12px; color:#94a3b8; letter-spacing:0.5px;">ระยะทางรอบนี้</div>
+            <div id="pocket-lock-distance"
+              style="font-size:40px; font-weight:800; color:#f8fafc; line-height:1.15; margin:4px 0 18px;">
+              0.00 กม.
+            </div>
+            <div style="font-size:12px; color:#94a3b8; letter-spacing:0.5px;">เวลาที่เดิน/วิ่ง</div>
+            <div id="pocket-lock-duration" style="font-size:24px; font-weight:700; color:#cbd5e1; margin-top:4px;">
+              00:00
+            </div>
+          </div>
+
+          <!-- รางสไลด์ปลดล็อก -->
+          <div style="width:100%; max-width:320px;">
+            <div id="pocket-unlock-track"
+              style="position:relative; width:100%; height:56px; border-radius:999px; background:rgba(30, 41, 59, 0.9); border:1px solid rgba(148, 163, 184, 0.3); overflow:hidden; display:flex; align-items:center; justify-content:center;">
+              <div id="pocket-unlock-fill"
+                style="position:absolute; left:0; top:0; bottom:0; width:0px; background:linear-gradient(90deg, rgba(15,118,110,0.45), rgba(20,184,166,0.65)); pointer-events:none;">
+              </div>
+              <span id="pocket-unlock-label"
+                style="font-size:13px; font-weight:700; color:#cbd5e1; letter-spacing:0.3px; pointer-events:none;">
+                เลื่อนไปทางขวาเพื่อปลดล็อก →
+              </span>
+              <div id="pocket-unlock-thumb"
+                style="position:absolute; left:4px; top:4px; width:48px; height:48px; border-radius:999px; background:#14b8a6; color:#042f2e; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; box-shadow:0 4px 14px rgba(20, 184, 166, 0.45); cursor:grab; touch-action:none;">
+                ➜
+              </div>
+            </div>
+          </div>
+        </div>
+
 
         <!-- ส่วนล่าง — แสดงเฉพาะตอนขยาย (จัด Grid 2 คอลัมน์สมดุลและเลื่อนดูได้ไม่ล้น) -->
         <div class="expanded-details" style="max-height: 215px; overflow-y: auto; padding-right: 2px;">
@@ -496,9 +533,14 @@
 
     <div
       style="background:linear-gradient(135deg, #22c55e 0%, #15803d 100%); border-radius:20px; padding:20px; color:white; margin-bottom:20px; box-shadow:0 4px 15px rgba(34,197,94,0.3); display:flex; align-items:center; gap:16px;">
-      <div
-        style="width:60px; height:60px; border-radius:50%; background:#ffffff; color:#15803d; display:flex; justify-content:center; align-items:center; font-size:28px; font-weight:bold; box-shadow:0 2px 8px rgba(0,0,0,0.15); flex-shrink:0;">
-        🏃</div>
+      <button type="button" onclick="openAvatarPickerModal()" title="เปลี่ยนรูปโปรไฟล์หรืออวาตาร์"
+        style="position:relative; width:64px; height:64px; border-radius:50%; background:#ffffff; color:#15803d; display:flex; justify-content:center; align-items:center; font-size:30px; font-weight:bold; box-shadow:0 3px 10px rgba(0,0,0,0.2); flex-shrink:0; border:2px solid rgba(255,255,255,0.85); cursor:pointer; overflow:hidden; padding:0;">
+        <img id="profile-avatar-img" src="" alt="รูปโปรไฟล์"
+          style="display:none; width:100%; height:100%; object-fit:cover;" />
+        <span id="profile-avatar-preset" style="line-height:1;">🏃</span>
+        <span
+          style="position:absolute; right:-1px; bottom:-1px; width:22px; height:22px; border-radius:50%; background:#0f172a; color:#ffffff; border:1.5px solid #ffffff; font-size:11px; display:flex; align-items:center; justify-content:center;">📷</span>
+      </button>
       <div style="flex:1; min-width:0;">
         <div style="display:flex; align-items:center; gap:8px;">
           <div style="font-size:18px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"
@@ -564,6 +606,22 @@
         </div>
         <span style="font-size:12px; color:#16a34a; font-weight:600;">สมัคร ›</span>
       </div>
+      <a href="./install.html"
+        style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:13px 14px; background:#ffffff; border:1px solid #e5e7eb; border-radius:14px; text-decoration:none; color:#111827; margin-top:10px; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+          <span
+            style="width:36px; height:36px; border-radius:11px; background:#ecfdf5; border:1px solid #a7f3d0; display:inline-flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
+            📲
+          </span>
+          <div style="min-width:0;">
+            <div style="font-size:13.5px; font-weight:800; color:#0f172a;">เกี่ยวกับแอป &amp; วิธีติดตั้งลงเครื่อง</div>
+            <div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              ดูรายละเอียดฟีเจอร์ KaoKhet และติดตั้งโหมดเต็มจอแบบไม่มีแถบบาร์
+            </div>
+          </div>
+        </div>
+        <span style="font-size:16px; font-weight:700; color:#168039; flex-shrink:0;">›</span>
+      </a>
       <div onclick="openPrivacyZoneModal()"
         style="display:flex; justify-content:space-between; align-items:center; padding:14px; border-bottom:1px solid #f3f4f6; cursor:pointer;">
         <div style="display:flex; align-items:center; gap:12px;">
@@ -1186,6 +1244,10 @@
         </div>
       </div>
 
+      <small style="display:block; font-size:10.5px; color:#64748b; margin-top:4px;">
+        💡 เรตอ้างอิงกลาง: <strong>10 พอยต์ ≈ 1 บาท</strong> (เช่น ส่วนลด 20 บาท ≈ 200 พอยต์)
+      </small>
+
       <div style="overflow-y:auto; flex:1; padding-right:4px;">
         <div id="campaign-list-view">
           <!-- ทางลัดสร้างแคมเปญแยกตาม 3 ประเภท -->
@@ -1630,6 +1692,8 @@
   <script src="photoModule.js"></script>
   <script src="profileModule.js"></script>
   <script src="friendModule.js"></script>
+  <script src="storeMinimapModule.js"></script>
+  <script src="soundModule.js"></script>
 </body>
 
 </html>
