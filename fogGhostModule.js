@@ -5,6 +5,7 @@
 let fogLayerGroup = null;
 let isFogOfWarActive = true; // เปิดใช้งานหมอกสำรวจเป็นค่าเริ่มต้น
 let fogRefreshTimer = null;
+let lastFogRenderSignature = '';
 
 const FOG_CLEAR_RADII = {
     self: 100,   // รัศมีเปิดหมอกรอบจุดของตัวเอง (เมตร)
@@ -322,6 +323,13 @@ function sampleExploredEntries(exploredEntries, minSpacingMeters = 35, maxPoints
     return sampled;
 }
 
+function buildFogSignature(sampledEntries) {
+    if (!Array.isArray(sampledEntries) || sampledEntries.length === 0) return 'empty';
+    const first = sampledEntries[0].latLng.map((n) => Number(n).toFixed(4)).join(',');
+    const last = sampledEntries[sampledEntries.length - 1].latLng.map((n) => Number(n).toFixed(4)).join(',');
+    return `${sampledEntries.length}|${first}|${last}`;
+}
+
 function buildFogMaskPolygon(sampledEntries) {
     if (typeof map === 'undefined' || !map || typeof L === 'undefined') return null;
 
@@ -337,14 +345,13 @@ function buildFogMaskPolygon(sampledEntries) {
         });
     }
 
-    // เจาะรูเปิดหมอก (hole) รอบจุดที่สำรวจแล้วตามแหล่ง (ตัวเอง / เพื่อน / แคลน)
     const holes = sampledEntries.map((item) => {
         const [lat, lng] = item.latLng;
         const clearRadiusMeters = item.radius || FOG_CLEAR_RADII.self;
         const rLat = clearRadiusMeters / 111320;
         const rLng = clearRadiusMeters / (111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
         const ring = [];
-        const stepsCount = 16;
+        const stepsCount = 24;
         for (let i = stepsCount - 1; i >= 0; i--) {
             const angle = (i / stepsCount) * Math.PI * 2;
             ring.push([lat + rLat * Math.sin(angle), lng + rLng * Math.cos(angle)]);
@@ -361,26 +368,16 @@ function buildFogMaskPolygon(sampledEntries) {
     });
 }
 
-function getSourceRingStyle(source) {
-    if (source === 'friend') {
-        return { color: '#34d399', fillColor: '#34d399' }; // เขียวมรกตสำหรับโซนเพื่อน
-    }
-    if (source === 'clan') {
-        return { color: '#fbbf24', fillColor: '#fbbf24' }; // ทองสำหรับโซนแคลน
-    }
-    return { color: '#38bdf8', fillColor: '#38bdf8' };     // ฟ้าสำหรับโซนของฉัน
-}
-
-async function renderFogOfWarLayer() {
+async function renderFogOfWarLayer(forceRedraw = false) {
     if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
 
     if (!fogLayerGroup) {
         fogLayerGroup = L.layerGroup();
-    } else {
-        fogLayerGroup.clearLayers();
     }
 
     if (!isFogOfWarActive) {
+        lastFogRenderSignature = '';
+        fogLayerGroup.clearLayers();
         if (map.hasLayer(fogLayerGroup)) {
             map.removeLayer(fogLayerGroup);
         }
@@ -389,26 +386,19 @@ async function renderFogOfWarLayer() {
 
     const rawEntries = await fetchExploredEntriesFromSupabase();
     const sampled = sampleExploredEntries(rawEntries, 35, 260);
+    const nextSignature = buildFogSignature(sampled);
+
+    if (!forceRedraw && nextSignature === lastFogRenderSignature && map.hasLayer(fogLayerGroup) && fogLayerGroup.getLayers().length > 0) {
+        return;
+    }
+
+    lastFogRenderSignature = nextSignature;
+    fogLayerGroup.clearLayers();
 
     const fogPoly = buildFogMaskPolygon(sampled);
     if (fogPoly) {
         fogLayerGroup.addLayer(fogPoly);
     }
-
-    // วาดขอบเขตที่เปิดหมอกแล้ว แยกโทนสีอ่อน ๆ ตามแหล่ง (ตัวเอง / เพื่อน / แคลน)
-    sampled.slice(0, 140).forEach((item) => {
-        const [lat, lng] = item.latLng;
-        const style = getSourceRingStyle(item.source);
-        L.circle([lat, lng], {
-            radius: item.radius || FOG_CLEAR_RADII.self,
-            color: style.color,
-            weight: 1,
-            opacity: 0.25,
-            fillColor: style.fillColor,
-            fillOpacity: 0.04,
-            interactive: false
-        }).addTo(fogLayerGroup);
-    });
 
     if (!map.hasLayer(fogLayerGroup)) {
         fogLayerGroup.addTo(map);
@@ -417,7 +407,7 @@ async function renderFogOfWarLayer() {
 
 async function initDefaultFogOfWar() {
     isFogOfWarActive = true;
-    await renderFogOfWarLayer();
+    await renderFogOfWarLayer(true);
 }
 
 async function toggleFogOfWar() {
@@ -427,6 +417,7 @@ async function toggleFogOfWar() {
     }
 
     if (!isFogOfWarActive) {
+        lastFogRenderSignature = '';
         if (fogLayerGroup && typeof map !== 'undefined' && map && map.hasLayer(fogLayerGroup)) {
             map.removeLayer(fogLayerGroup);
         }
@@ -437,17 +428,17 @@ async function toggleFogOfWar() {
     if (typeof showToast === 'function') {
         showToast('🌫️ กำลังอัปเดตพื้นที่สำรวจจากตัวคุณ เพื่อน และแคลน...');
     }
-    await renderFogOfWarLayer();
+    await renderFogOfWarLayer(true);
     if (typeof showToast === 'function') {
         showToast('🌫️ เปิดใช้งานหมอกสำรวจพื้นที่แล้ว');
     }
 }
 
-function scheduleFogRefresh(delayMs = 400) {
+function scheduleFogRefresh(delayMs = 800) {
     if (!isFogOfWarActive) return;
     if (fogRefreshTimer) clearTimeout(fogRefreshTimer);
     fogRefreshTimer = setTimeout(() => {
         fogRefreshTimer = null;
-        renderFogOfWarLayer();
+        renderFogOfWarLayer(false);
     }, delayMs);
 }
