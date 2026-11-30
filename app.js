@@ -620,6 +620,9 @@ function updateStats() {
   if (detailStepsEl) detailStepsEl.textContent = `${steps.toLocaleString()} ก้าว`;
   if (detailCalEl) detailCalEl.textContent = `${calories} kcal`;
   if (detailPointsEl) detailPointsEl.textContent = `${(currentProfile.points || 0).toLocaleString()} คะแนน`;
+  if (typeof updatePocketLockMetrics === 'function') {
+    updatePocketLockMetrics(`${distNumberText} กม.`, timeText);
+  }
 }
 
 function startTracking() {
@@ -2206,11 +2209,12 @@ async function releasePocketWakeLock() {
 function syncPocketLockStatsFromMainUI() {
   const distEl = document.getElementById('pocket-lock-distance');
   const timeEl = document.getElementById('pocket-lock-duration');
-  const mainDist = document.getElementById('distance-val') || document.getElementById('current-distance');
-  const mainTime = document.getElementById('timer-val') || document.getElementById('current-duration');
+  const mainDist = document.getElementById('stat-distance') || document.getElementById('distance-val') || document.getElementById('current-distance');
+  const mainTime = document.getElementById('stat-time') || document.getElementById('timer-val') || document.getElementById('current-duration');
 
   if (distEl && mainDist && mainDist.textContent) {
-    distEl.textContent = mainDist.textContent.trim();
+    const rawDist = mainDist.textContent.trim();
+    distEl.textContent = rawDist.includes('กม.') ? rawDist : `${rawDist} กม.`;
   }
   if (timeEl && mainTime && mainTime.textContent) {
     timeEl.textContent = mainTime.textContent.trim();
