@@ -1,11 +1,16 @@
 // ==========================================
-// 🌫️ fogGhostModule.js — ระบบหมอกสำรวจ (Fog of War) รองรับ ตัวเอง + เพื่อน + แคลน
+// 🌫️ fogGhostModule.js — ระบบหมอกสำรวจ (Fog of War) Canvas Overlay รองรับ ตัวเอง + เพื่อน + แคลน
 // ==========================================
 
-let fogLayerGroup = null;
+let fogCanvasEl = null;
+let fogCanvasCtx = null;
+let fogMapBound = false;
 let isFogOfWarActive = true; // เปิดใช้งานหมอกสำรวจเป็นค่าเริ่มต้น
 let fogRefreshTimer = null;
-let lastFogRenderSignature = '';
+let fogFetchInFlight = false;
+let cachedExploredEntries = [];
+let lastFogDataSignature = '';
+let lastFogDrawKey = '';
 
 const FOG_CLEAR_RADII = {
     self: 100,   // รัศมีเปิดหมอกรอบจุดของตัวเอง (เมตร)
@@ -100,9 +105,11 @@ function collectExploredEntriesFromJourneys(journeys = [], source = 'self', zone
     const entries = [];
     const radius = FOG_CLEAR_RADII[source] || 100;
 
-    for (const row of journeys) {
+    for (let jIdx = 0; jIdx < journeys.length; jIdx++) {
+        const row = journeys[jIdx];
         const ownerZone = row?.user_id ? zoneMap[row.user_id] : null;
         const coords = Array.isArray(row?.path_coordinates) ? row.path_coordinates : [];
+        const trackKey = `${source}_${row?.id ?? jIdx}_${row?.user_id ?? ''}`;
 
         for (const pt of coords) {
             let lat = null;
@@ -128,7 +135,8 @@ function collectExploredEntriesFromJourneys(journeys = [], source = 'self', zone
             entries.push({
                 latLng: [lat, lng],
                 radius,
-                source
+                source,
+                trackKey
             });
         }
     }
@@ -201,7 +209,7 @@ async function fetchJourneysForUserIds(client, userIds = [], limitPerBatch = 120
     try {
         const { data, error } = await client
             .from('journeys')
-            .select('user_id, path_coordinates')
+            .select('id, user_id, path_coordinates')
             .in('user_id', cleanIds)
             .order('started_at', { ascending: false })
             .limit(limitPerBatch);
@@ -228,14 +236,15 @@ async function fetchExploredEntriesFromSupabase() {
             entries.push({
                 latLng: livePt,
                 radius: FOG_CLEAR_RADII.self,
-                source: 'self'
+                source: 'self',
+                trackKey: 'live_self'
             });
         }
     }
 
     // 2. เส้นทางที่กำลังเดินอยู่ในรอบปัจจุบัน
     if (typeof pathCoordinates !== 'undefined' && Array.isArray(pathCoordinates)) {
-        for (let i = pathCoordinates.length - 1; i >= 0; i--) {
+        for (let i = 0; i < pathCoordinates.length; i++) {
             const pt = pathCoordinates[i];
             if (Array.isArray(pt) && pt.length >= 2) {
                 const lat = Number(pt[0]);
@@ -245,7 +254,8 @@ async function fetchExploredEntriesFromSupabase() {
                 entries.push({
                     latLng: [lat, lng],
                     radius: FOG_CLEAR_RADII.self,
-                    source: 'self'
+                    source: 'self',
+                    trackKey: 'active_self_run'
                 });
             }
         }
@@ -262,13 +272,13 @@ async function fetchExploredEntriesFromSupabase() {
     const myJourneys = await fetchJourneysForUserIds(client, [myId], 120);
     entries.push(...collectExploredEntriesFromJourneys(myJourneys, 'self', zoneMap));
 
-    // 4. เส้นทางของเพื่อน (เปิดพื้นที่ที่เพื่อนทำภารกิจ/เดินทางในต่างถิ่น)
+    // 4. เส้นทางของเพื่อน
     if (friendIds.length > 0) {
         const friendJourneys = await fetchJourneysForUserIds(client, friendIds, 120);
         entries.push(...collectExploredEntriesFromJourneys(friendJourneys, 'friend', zoneMap));
     }
 
-    // 5. เส้นทางของสมาชิกในแคลนเดียวกัน (เปิดพื้นที่เครือข่ายสำรวจของแคลน)
+    // 5. เส้นทางของสมาชิกในแคลนเดียวกัน
     if (clanMemberIds.length > 0) {
         const clanJourneys = await fetchJourneysForUserIds(client, clanMemberIds, 150);
         entries.push(...collectExploredEntriesFromJourneys(clanJourneys, 'clan', zoneMap));
@@ -277,131 +287,192 @@ async function fetchExploredEntriesFromSupabase() {
     return entries;
 }
 
-function buildWorldOuterRing(exploredEntries) {
-    let minLat = -85;
-    let maxLat = 85;
-    let minLng = -180;
-    let maxLng = 180;
-
-    if (Array.isArray(exploredEntries) && exploredEntries.length > 0) {
-        for (const item of exploredEntries) {
-            const [lat, lng] = item.latLng || [];
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-            if (lat - 1 < minLat) minLat = Math.max(-85, lat - 1);
-            if (lat + 1 > maxLat) maxLat = Math.min(85, lat + 1);
-            if (lng - 1 < minLng) minLng = Math.max(-180, lng - 1);
-            if (lng + 1 > maxLng) maxLng = Math.min(180, lng + 1);
-        }
+function metersToScreenRadiusPx(lat, lng, radiusMeters) {
+    if (typeof map === 'undefined' || !map || typeof map.latLngToContainerPoint !== 'function') {
+        return 60;
     }
-
-    return [
-        [maxLat, minLng],
-        [maxLat, maxLng],
-        [minLat, maxLng],
-        [minLat, minLng]
-    ];
+    const centerPt = map.latLngToContainerPoint([lat, lng]);
+    const rLat = radiusMeters / 111320;
+    const edgePt = map.latLngToContainerPoint([lat + rLat, lng]);
+    const px = Math.hypot(edgePt.x - centerPt.x, edgePt.y - centerPt.y);
+    return Math.max(8, px);
 }
 
-function sampleExploredEntries(exploredEntries, minSpacingMeters = 35, maxPoints = 260) {
-    if (typeof map === 'undefined' || !map) return [];
-    const sampled = [];
+function ensureFogCanvas() {
+    if (typeof map === 'undefined' || !map || typeof map.getContainer !== 'function') return null;
+    const container = map.getContainer();
+    const targetParent = (typeof map.getPanes === 'function' && map.getPanes()?.overlayPane) || container;
+    if (!targetParent) return null;
 
-    for (const item of exploredEntries) {
-        const pt = item.latLng;
-        if (!Array.isArray(pt) || pt.length < 2) continue;
-        const tooClose = sampled.some((s) => map.distance(s.latLng, pt) < minSpacingMeters);
-        if (!tooClose) {
-            sampled.push({
-                latLng: pt,
-                radius: item.radius || FOG_CLEAR_RADII.self,
-                source: item.source || 'self'
-            });
-        }
-        if (sampled.length >= maxPoints) break;
+    if (!fogCanvasEl) {
+        fogCanvasEl = document.createElement('canvas');
+        fogCanvasEl.id = 'kaokhet-fog-canvas';
+        fogCanvasEl.style.position = 'absolute';
+        fogCanvasEl.style.top = '0';
+        fogCanvasEl.style.left = '0';
+        fogCanvasEl.style.width = '100%';
+        fogCanvasEl.style.height = '100%';
+        fogCanvasEl.style.pointerEvents = 'none';
+        fogCanvasEl.style.zIndex = '400';
+        fogCanvasCtx = fogCanvasEl.getContext('2d');
     }
 
-    return sampled;
-}
-
-function buildFogSignature(sampledEntries) {
-    if (!Array.isArray(sampledEntries) || sampledEntries.length === 0) return 'empty';
-    const first = sampledEntries[0].latLng.map((n) => Number(n).toFixed(4)).join(',');
-    const last = sampledEntries[sampledEntries.length - 1].latLng.map((n) => Number(n).toFixed(4)).join(',');
-    return `${sampledEntries.length}|${first}|${last}`;
-}
-
-function buildFogMaskPolygon(sampledEntries) {
-    if (typeof map === 'undefined' || !map || typeof L === 'undefined') return null;
-
-    const outerRing = buildWorldOuterRing(sampledEntries);
-
-    if (!Array.isArray(sampledEntries) || sampledEntries.length === 0) {
-        return L.polygon(outerRing, {
-            color: '#1e293b',
-            fillColor: '#0f172a',
-            fillOpacity: 0.78,
-            weight: 0,
-            interactive: false
-        });
+    if (fogCanvasEl.parentElement !== container) {
+        container.appendChild(fogCanvasEl);
     }
 
-    const holes = sampledEntries.map((item) => {
-        const [lat, lng] = item.latLng;
-        const clearRadiusMeters = item.radius || FOG_CLEAR_RADII.self;
-        const rLat = clearRadiusMeters / 111320;
-        const rLng = clearRadiusMeters / (111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
-        const ring = [];
-        const stepsCount = 24;
-        for (let i = stepsCount - 1; i >= 0; i--) {
-            const angle = (i / stepsCount) * Math.PI * 2;
-            ring.push([lat + rLat * Math.sin(angle), lng + rLng * Math.cos(angle)]);
-        }
-        return ring;
+    const rect = container.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width || container.clientWidth || 1));
+    const cssH = Math.max(1, Math.round(rect.height || container.clientHeight || 1));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+
+    if (fogCanvasEl.width !== targetW || fogCanvasEl.height !== targetH) {
+        fogCanvasEl.width = targetW;
+        fogCanvasEl.height = targetH;
+    }
+
+    fogCanvasEl.style.display = isFogOfWarActive ? 'block' : 'none';
+    return { ctx: fogCanvasCtx, cssW, cssH, dpr };
+}
+
+function bindFogMapEvents() {
+    if (fogMapBound || typeof map === 'undefined' || !map || typeof map.on !== 'function') return;
+    fogMapBound = true;
+
+    const redrawOnViewportChange = () => {
+        if (!isFogOfWarActive) return;
+        drawFogCanvasFromCache(cachedExploredEntries, false);
+    };
+
+    map.on('move', redrawOnViewportChange);
+    map.on('zoom', redrawOnViewportChange);
+    map.on('moveend', redrawOnViewportChange);
+    map.on('zoomend', redrawOnViewportChange);
+    map.on('resize', () => {
+        if (!isFogOfWarActive) return;
+        drawFogCanvasFromCache(cachedExploredEntries, true);
     });
+}
 
-    return L.polygon([outerRing, ...holes], {
-        color: '#1e293b',
-        fillColor: '#0f172a',
-        fillOpacity: 0.78,
-        weight: 0,
-        interactive: false
-    });
+function buildFogDataSignature(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return 'empty';
+    const first = entries[0].latLng.map((n) => Number(n).toFixed(4)).join(',');
+    const last = entries[entries.length - 1].latLng.map((n) => Number(n).toFixed(4)).join(',');
+    return `${entries.length}|${first}|${last}`;
+}
+
+function drawFogCanvasFromCache(entries = [], force = false) {
+    if (!isFogOfWarActive) {
+        if (fogCanvasEl) fogCanvasEl.style.display = 'none';
+        return;
+    }
+
+    const setup = ensureFogCanvas();
+    if (!setup || !setup.ctx || typeof map === 'undefined' || !map) return;
+
+    const { ctx, cssW, cssH, dpr } = setup;
+    const center = map.getCenter ? map.getCenter() : null;
+    const zoom = map.getZoom ? map.getZoom() : 0;
+    const dataSig = buildFogDataSignature(entries);
+    const drawKey = `${cssW}x${cssH}@${dpr}|z:${zoom}|c:${center ? `${center.lat.toFixed(5)},${center.lng.toFixed(5)}` : ''}|d:${dataSig}`;
+
+    if (!force && drawKey === lastFogDrawKey) return;
+    lastFogDrawKey = drawKey;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    // 1. วาดแผ่นหมอกทึบคลุมพื้นที่บนหน้าจอ 1 ชั้น
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    // 2. ลบหมอกออก ("destination-out") ตามแถบเส้นทางและรัศมีของแต่ละจุด (ไม่ซ้อนลายตาราง)
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0, 0, 0, 1)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 1)';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const groupedByTrack = new Map();
+    for (const item of entries) {
+        const [lat, lng] = item.latLng || [];
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const pt = map.latLngToContainerPoint([lat, lng]);
+        const radiusPx = metersToScreenRadiusPx(lat, lng, item.radius || FOG_CLEAR_RADII.self);
+        const key = item.trackKey || item.source || 'default';
+
+        if (!groupedByTrack.has(key)) {
+            groupedByTrack.set(key, []);
+        }
+        groupedByTrack.get(key).push({ x: pt.x, y: pt.y, radiusPx });
+    }
+
+    for (const trackPts of groupedByTrack.values()) {
+        if (!Array.isArray(trackPts) || trackPts.length === 0) continue;
+
+        // ลากเส้นเชื่อมจุดในเส้นทางเดียวกันเพื่อเปิดหมอกเป็นแถบต่อเนื่อง
+        if (trackPts.length >= 2) {
+            for (let i = 0; i < trackPts.length - 1; i++) {
+                const a = trackPts[i];
+                const b = trackPts[i + 1];
+                const avgRadius = (a.radiusPx + b.radiusPx) * 0.5;
+                ctx.lineWidth = Math.max(16, avgRadius * 2);
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+            }
+        }
+
+        // ปิดหัว-ท้ายด้วยวงกลมรัศมีเต็มตามจุดสำรวจ
+        for (const p of trackPts) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radiusPx, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    ctx.restore();
 }
 
 async function renderFogOfWarLayer(forceRedraw = false) {
-    if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
-
-    if (!fogLayerGroup) {
-        fogLayerGroup = L.layerGroup();
-    }
+    if (typeof map === 'undefined' || !map) return;
+    bindFogMapEvents();
 
     if (!isFogOfWarActive) {
-        lastFogRenderSignature = '';
-        fogLayerGroup.clearLayers();
-        if (map.hasLayer(fogLayerGroup)) {
-            map.removeLayer(fogLayerGroup);
+        lastFogDrawKey = '';
+        if (fogCanvasEl) fogCanvasEl.style.display = 'none';
+        if (typeof refreshSocialAvatarsOnMap === 'function') {
+            refreshSocialAvatarsOnMap();
         }
         return;
     }
 
-    const rawEntries = await fetchExploredEntriesFromSupabase();
-    const sampled = sampleExploredEntries(rawEntries, 35, 260);
-    const nextSignature = buildFogSignature(sampled);
-
-    if (!forceRedraw && nextSignature === lastFogRenderSignature && map.hasLayer(fogLayerGroup) && fogLayerGroup.getLayers().length > 0) {
+    if (fogFetchInFlight && !forceRedraw) {
+        drawFogCanvasFromCache(cachedExploredEntries, false);
+        if (typeof refreshSocialAvatarsOnMap === 'function') {
+            refreshSocialAvatarsOnMap();
+        }
         return;
     }
 
-    lastFogRenderSignature = nextSignature;
-    fogLayerGroup.clearLayers();
-
-    const fogPoly = buildFogMaskPolygon(sampled);
-    if (fogPoly) {
-        fogLayerGroup.addLayer(fogPoly);
-    }
-
-    if (!map.hasLayer(fogLayerGroup)) {
-        fogLayerGroup.addTo(map);
+    fogFetchInFlight = true;
+    try {
+        const rawEntries = await fetchExploredEntriesFromSupabase();
+        const nextDataSig = buildFogDataSignature(rawEntries);
+        cachedExploredEntries = rawEntries;
+        const shouldRedraw = forceRedraw || nextDataSig !== lastFogDataSignature;
+        lastFogDataSignature = nextDataSig;
+        drawFogCanvasFromCache(cachedExploredEntries, shouldRedraw);
+        if (typeof refreshSocialAvatarsOnMap === 'function') {
+            await refreshSocialAvatarsOnMap();
+        }
+    } finally {
+        fogFetchInFlight = false;
     }
 }
 
@@ -417,10 +488,8 @@ async function toggleFogOfWar() {
     }
 
     if (!isFogOfWarActive) {
-        lastFogRenderSignature = '';
-        if (fogLayerGroup && typeof map !== 'undefined' && map && map.hasLayer(fogLayerGroup)) {
-            map.removeLayer(fogLayerGroup);
-        }
+        lastFogDrawKey = '';
+        if (fogCanvasEl) fogCanvasEl.style.display = 'none';
         if (typeof showToast === 'function') showToast('ปิดหมอกสำรวจชั่วคราว');
         return;
     }

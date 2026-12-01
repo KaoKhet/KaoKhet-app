@@ -1770,3 +1770,9 @@ h2 {
     transform: scale(1.05);
   }
 }
+
+/* popup โปรไฟล์ ผู้ใช้ หน้าหลัก */
+.leaflet-popup-pane,
+.leaflet-popup {
+  z-index: 750 !important;
+}

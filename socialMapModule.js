@@ -1,0 +1,383 @@
+// ==========================================
+// 👥 ระบบแสดงอวาตาร์ตัวเอง + เพื่อน + คนในแคลนบนแผนที่ & การ์ดข้อมูลลอยเหนือหมอก
+// ==========================================
+let socialAvatarsLayerGroup = null;
+let isSocialAvatarsLoading = false;
+const SOCIAL_AVATAR_VISIBLE_RADIUS_METERS = 3000;
+
+function escapeSocialHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+function getClanThemeColor(clanName) {
+    const key = String(clanName || '').toLowerCase();
+    if (key.includes('blue') || key.includes('ฟ้า') || key.includes('น้ำเงิน')) return '#3b82f6';
+    if (key.includes('red') || key.includes('แดง')) return '#ef4444';
+    if (key.includes('gold') || key.includes('yellow') || key.includes('ทอง')) return '#f59e0b';
+    return '#22c55e';
+}
+
+
+function ensureAvatarInfoCard() {
+    let card = document.getElementById('kaokhet-avatar-info-card');
+    if (!card) {
+        card = document.createElement('div');
+        card.id = 'kaokhet-avatar-info-card';
+        card.style.cssText = [
+            'position:fixed',
+            'left:50%',
+            'top:120px',
+            'transform:translateX(-50%)',
+            'width:min(86vw,290px)',
+            'background:#0f172a',
+            'color:#f8fafc',
+            'border:1.5px solid rgba(148,163,184,0.45)',
+            'border-radius:14px',
+            'padding:11px 13px',
+            'box-shadow:0 12px 28px rgba(0,0,0,0.45)',
+            'z-index:2500',
+            'display:none',
+            'font-family:inherit'
+        ].join(';');
+        document.body.appendChild(card);
+    }
+    return card;
+}
+
+function positionAvatarInfoCardNearLatLng(card, latLng) {
+    const mapEl = document.getElementById('map');
+    if (!card || !mapEl || typeof map === 'undefined' || !map || !latLng) return;
+
+    const mapRect = mapEl.getBoundingClientRect();
+    const pt = map.latLngToContainerPoint(latLng);
+    const cardWidth = Math.min(window.innerWidth * 0.86, 290);
+    const cardHeight = 135;
+
+    const rawCenterX = mapRect.left + pt.x;
+    const clampedCenterX = Math.max(
+        cardWidth / 2 + 12,
+        Math.min(window.innerWidth - cardWidth / 2 - 12, rawCenterX)
+    );
+
+    // พยายามวางเหนือจุดอวาตาร์ก่อน ถ้าใกล้ขอบบนเกินไปให้วางใต้จุดอวาตาร์ และกันไม่ให้ลงไปทับแถบล่าง
+    const maxBottomY = window.innerHeight - 235;
+    let targetTop = mapRect.top + pt.y - cardHeight - 28;
+    if (targetTop < mapRect.top + 12) {
+        targetTop = mapRect.top + pt.y + 34;
+    }
+    targetTop = Math.max(16, Math.min(maxBottomY, targetTop));
+
+    card.style.left = `${Math.round(clampedCenterX)}px`;
+    card.style.top = `${Math.round(targetTop)}px`;
+    card.style.transform = 'translateX(-50%)';
+}
+
+function showAvatarInfoCard({
+    title,
+    subtitle,
+    detail,
+    meta,
+    borderColor = '#22c55e',
+    latLng = null,
+    avatarUrl = '',
+    clanLabel = ''
+}) {
+    const card = ensureAvatarInfoCard();
+    card.style.borderColor = borderColor;
+
+    const safeTitle = escapeSocialHtml(title || 'นักสำรวจ');
+    const fallbackInitial = safeTitle.trim().charAt(0).toUpperCase() || '🧭';
+    const avatarThumbHtml = avatarUrl
+        ? `<img src="${escapeSocialHtml(avatarUrl)}" alt="${safeTitle}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+       <span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;">${fallbackInitial}</span>`
+        : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;">${fallbackInitial}</span>`;
+
+    const clanBadgeHtml = clanLabel
+        ? `<span style="display:inline-block;margin-top:4px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid ${borderColor};">🛡️ แคลน: ${escapeSocialHtml(clanLabel)}</span>`
+        : '';
+
+    card.innerHTML = `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+      <div style="display:flex;align-items:flex-start;gap:9px;min-width:0;">
+        <div style="width:36px;height:36px;flex-shrink:0;border-radius:50%;background:#1e293b;border:2px solid ${borderColor};overflow:hidden;display:flex;align-items:center;justify-content:center;">
+          ${avatarThumbHtml}
+        </div>
+        <div style="min-width:0;">
+          <div style="font-size:10px;font-weight:700;color:#38bdf8;">🧭 ข้อมูลจากอวาตาร์บนแผนที่</div>
+          <div style="font-size:11px;font-weight:700;color:#94a3b8;margin-top:1px;">${escapeSocialHtml(subtitle || '')}</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#fff;word-break:break-word;">${safeTitle}</div>
+          ${clanBadgeHtml}
+        </div>
+      </div>
+      <button type="button" onclick="hideAvatarInfoCard()" aria-label="ปิด"
+        style="background:rgba(255,255,255,0.1);color:#f8fafc;border:none;border-radius:8px;width:26px;height:26px;font-size:14px;font-weight:700;cursor:pointer;line-height:1;flex-shrink:0;">
+        ✕
+      </button>
+    </div>
+    ${detail ? `<div style="margin-top:7px;font-size:12px;color:#e2e8f0;">${escapeSocialHtml(detail)}</div>` : ''}
+    ${meta ? `<div style="margin-top:4px;font-size:11px;color:#94a3b8;">${escapeSocialHtml(meta)}</div>` : ''}
+  `;
+    card.style.display = 'block';
+    positionAvatarInfoCardNearLatLng(card, latLng);
+}
+
+function hideAvatarInfoCard() {
+    const card = document.getElementById('kaokhet-avatar-info-card');
+    if (card) card.style.display = 'none';
+}
+function buildAvatarBadgeHtml({ avatarUrl, label, borderColor, roleBadge, isSelf = false }) {
+    const safeName = escapeSocialHtml(label || 'นักสำรวจ');
+    const safeRole = escapeSocialHtml(roleBadge || '');
+    const fallbackInitial = safeName.trim().charAt(0).toUpperCase() || '🧭';
+    const sizePx = isSelf ? 44 : 38;
+    const ringPx = isSelf ? 52 : 44;
+
+    const mediaHtml = avatarUrl
+        ? `<img src="${escapeSocialHtml(avatarUrl)}" alt="${safeName}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+       <span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#fff;">${fallbackInitial}</span>`
+        : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#fff;">${fallbackInitial}</span>`;
+
+    return `
+    <div style="position:relative;width:${ringPx}px;height:${ringPx + 14}px;display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
+      <div style="position:relative;width:${ringPx}px;height:${ringPx}px;display:flex;align-items:center;justify-content:center;">
+        <div style="position:absolute;inset:0;border-radius:50%;background:${borderColor};opacity:${isSelf ? '0.24' : '0.16'};"></div>
+        <div style="position:relative;width:${sizePx}px;height:${sizePx}px;border-radius:50%;background:#0f172a;border:3px solid ${borderColor};box-shadow:0 4px 12px rgba(0,0,0,0.35);overflow:hidden;">
+          ${mediaHtml}
+        </div>
+        ${safeRole ? `<span style="position:absolute;bottom:-2px;right:1px;background:#0f172a;color:#fff;border:1.5px solid ${borderColor};border-radius:999px;padding:0 4px;font-size:9px;line-height:1.3;font-weight:700;">${safeRole}</span>` : ''}
+      </div>
+      <div style="margin-top:2px;max-width:86px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(15,23,42,0.86);color:#f8fafc;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;line-height:1.3;">
+        ${isSelf ? 'ฉัน' : safeName}
+      </div>
+    </div>
+  `;
+}
+
+function extractLatestCoordFromJourney(row) {
+    const coords = Array.isArray(row?.path_coordinates) ? row.path_coordinates : [];
+    for (let i = coords.length - 1; i >= 0; i--) {
+        const pt = coords[i];
+        let lat = null;
+        let lng = null;
+        if (Array.isArray(pt) && pt.length >= 2) {
+            lat = Number(pt[0]);
+            lng = Number(pt[1]);
+        } else if (pt && typeof pt === 'object') {
+            lat = Number(pt.lat);
+            lng = Number(pt.lng);
+        }
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            return {
+                lat,
+                lng,
+                updatedAt: row?.ended_at || row?.started_at || null,
+                isCaptured: Boolean(row?.is_captured),
+                activityTitle: row?.activity_title || (row?.is_captured ? 'ยึดพื้นที่สำเร็จ' : 'สำรวจเส้นทาง')
+            };
+        }
+    }
+    return null;
+}
+
+async function fetchSocialProfilesMap(client, userIds = []) {
+    const cleanIds = [...new Set((userIds || []).filter(Boolean))];
+    const profileMap = {};
+    if (!client || cleanIds.length === 0) return profileMap;
+
+    try {
+        const { data, error } = await client
+            .from('profiles')
+            .select('id, display_name, avatar_url, clan, level, privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius')
+            .in('id', cleanIds);
+
+        if (!error && Array.isArray(data)) {
+            for (const row of data) {
+                profileMap[row.id] = row;
+            }
+        }
+    } catch (err) {
+        console.warn('โหลดโปรไฟล์เพื่อน/แคลนไม่สำเร็จ:', err);
+    }
+    return profileMap;
+}
+
+function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false) {
+    if (isSelf && typeof isPointInsidePrivacyZone === 'function') {
+        if (isPointInsidePrivacyZone(lat, lng)) return false;
+    }
+    if (profileRow && typeof isPointInsideCustomPrivacyZone === 'function') {
+        const zone = {
+            enabled: Boolean(profileRow.privacy_zone_enabled),
+            lat: profileRow.privacy_zone_lat,
+            lng: profileRow.privacy_zone_lng,
+            radiusMeters: profileRow.privacy_zone_radius
+        };
+        if (isPointInsideCustomPrivacyZone(lat, lng, zone)) return false;
+    }
+    return true;
+}
+
+async function refreshSocialAvatarsOnMap() {
+    if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
+    if (isSocialAvatarsLoading) return;
+    isSocialAvatarsLoading = true;
+
+    try {
+        if (!socialAvatarsLayerGroup) {
+            socialAvatarsLayerGroup = L.layerGroup();
+        } else {
+            socialAvatarsLayerGroup.clearLayers();
+        }
+        if (!map.hasLayer(socialAvatarsLayerGroup)) {
+            socialAvatarsLayerGroup.addTo(map);
+        }
+
+        const client = typeof getFogClient === 'function' ? getFogClient() : supabaseClient;
+        const myId = typeof resolveFogUserId === 'function' ? await resolveFogUserId() : (currentUser?.id || null);
+
+        // 1. แสดงอวาตาร์ของตัวเองบนตำแหน่งปัจจุบัน/ล่าสุด
+        const livePt = typeof getCurrentLivePositionPoint === 'function' ? getCurrentLivePositionPoint() : null;
+        if (livePt && isAllowedByPrivacy(livePt[0], livePt[1], currentProfile, true)) {
+            const selfColor = getClanThemeColor(currentProfile?.clan || currentClan);
+            const selfName = currentProfile?.display_name || currentUser?.email?.split('@')[0] || 'ฉัน';
+            const selfAvatar = currentProfile?.avatar_url || '';
+
+            const selfMarker = L.marker([livePt[0], livePt[1]], {
+                icon: L.divIcon({
+                    className: 'kaokhet-social-avatar-icon',
+                    html: buildAvatarBadgeHtml({
+                        avatarUrl: selfAvatar,
+                        label: selfName,
+                        borderColor: selfColor,
+                        roleBadge: isTracking ? '🏃' : '★',
+                        isSelf: true
+                    }),
+                    iconSize: [52, 66],
+                    iconAnchor: [26, 26],
+                    popupAnchor: [0, -24]
+                }),
+                zIndexOffset: 600
+            });
+
+            selfMarker.on('click', () => {
+                showAvatarInfoCard({
+                    title: `${selfName} (คุณ)`,
+                    subtitle: `โปรไฟล์ของคุณ · Lv.${Number(currentProfile?.level || 1)}`,
+                    detail: `สถานะ: ${isTracking ? 'กำลังออกสำรวจ/วิ่ง' : 'พร้อมออกสำรวจ'}`,
+                    meta: 'พิกัดปัจจุบันของคุณ',
+                    borderColor: selfColor,
+                    latLng: [livePt[0], livePt[1]],
+                    avatarUrl: selfAvatar,
+                    clanLabel: currentProfile?.clan || currentClan || ''
+                });
+            });
+            selfMarker.addTo(socialAvatarsLayerGroup);
+
+            // วงรัศมีระยะมองเห็นรอบตัวผู้เล่น
+            L.circle([livePt[0], livePt[1]], {
+                radius: SOCIAL_AVATAR_VISIBLE_RADIUS_METERS,
+                color: selfColor,
+                weight: 1,
+                opacity: 0.22,
+                fillColor: selfColor,
+                fillOpacity: 0.03,
+                interactive: false
+            }).addTo(socialAvatarsLayerGroup);
+        }
+
+        if (!client || !myId) return;
+
+        const friendIds = typeof resolveFriendUserIds === 'function' ? await resolveFriendUserIds(client, myId) : [];
+        const clanIds = typeof resolveClanMemberUserIds === 'function' ? await resolveClanMemberUserIds(client, myId) : [];
+        const friendSet = new Set(friendIds);
+        const clanSet = new Set(clanIds);
+        const peerIds = [...new Set([...friendIds, ...clanIds].filter((id) => id && id !== myId))];
+
+        if (peerIds.length === 0) return;
+
+        const profileMap = await fetchSocialProfilesMap(client, peerIds);
+        const { data: recentJourneys, error } = await client
+            .from('journeys')
+            .select('user_id, path_coordinates, started_at, ended_at, is_captured, activity_title')
+            .in('user_id', peerIds)
+            .order('started_at', { ascending: false })
+            .limit(200);
+
+        if (error || !Array.isArray(recentJourneys)) return;
+
+        const latestByUser = new Map();
+        for (const row of recentJourneys) {
+            if (!row?.user_id || latestByUser.has(row.user_id)) continue;
+            const coordInfo = extractLatestCoordFromJourney(row);
+            if (coordInfo) {
+                latestByUser.set(row.user_id, coordInfo);
+            }
+        }
+
+        const anchorLatLng = livePt || (map.getCenter ? [map.getCenter().lat, map.getCenter().lng] : null);
+
+        for (const [peerId, info] of latestByUser.entries()) {
+            const prof = profileMap[peerId] || {};
+            if (!isAllowedByPrivacy(info.lat, info.lng, prof, false)) continue;
+
+            if (anchorLatLng && typeof map.distance === 'function') {
+                const distMeters = map.distance(anchorLatLng, [info.lat, info.lng]);
+                if (distMeters > SOCIAL_AVATAR_VISIBLE_RADIUS_METERS) continue;
+            }
+
+            const isFriend = friendSet.has(peerId);
+            const isClan = clanSet.has(peerId);
+            const relationLabel = isFriend && isClan ? 'เพื่อน & คนในแคลน' : isFriend ? 'เพื่อน' : 'คนในแคลน';
+            const roleBadge = isFriend && isClan ? '🤝⚔️' : isFriend ? '🤝' : '⚔️';
+            const borderColor = getClanThemeColor(prof.clan || (isClan ? 'gold' : 'blue'));
+            const displayName = prof.display_name || 'นักสำรวจ';
+
+            const peerMarker = L.marker([info.lat, info.lng], {
+                icon: L.divIcon({
+                    className: 'kaokhet-social-avatar-icon',
+                    html: buildAvatarBadgeHtml({
+                        avatarUrl: prof.avatar_url || '',
+                        label: displayName,
+                        borderColor,
+                        roleBadge,
+                        isSelf: false
+                    }),
+                    iconSize: [44, 58],
+                    iconAnchor: [22, 22],
+                    popupAnchor: [0, -20]
+                }),
+                zIndexOffset: 500
+            });
+
+            const timeText = info.updatedAt
+                ? new Date(info.updatedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                : 'ล่าสุด';
+
+            peerMarker.on('click', () => {
+                const timeText = info.updatedAt
+                    ? new Date(info.updatedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                    : 'ล่าสุด';
+
+                showAvatarInfoCard({
+                    title: displayName,
+                    subtitle: `โปรไฟล์${relationLabel} · Lv.${Number(prof.level || 1)}`,
+                    detail: `กิจกรรมล่าสุด: ${info.activityTitle}`,
+                    meta: `อัปเดต: ${timeText}`,
+                    borderColor,
+                    latLng: [info.lat, info.lng],
+                    avatarUrl: prof.avatar_url || '',
+                    clanLabel: prof.clan || ''
+                });
+            });
+
+            peerMarker.addTo(socialAvatarsLayerGroup);
+        }
+    } finally {
+        isSocialAvatarsLoading = false;
+    }
+}
