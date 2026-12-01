@@ -1,19 +1,42 @@
 // ==========================================
-// 🛡️ privacyZoneModule.js — ระบบ Privacy Zone (พื้นที่ส่วนตัว) จากข้อมูลจริงใน Supabase
+// 🛡️ privacyZoneModule.js — ระบบ Privacy Zone (โซนบ้าน + การมองเห็นตำแหน่งนอกบ้าน)
 // ==========================================
+
+const PRIVACY_LIVE_VISIBILITY_STORAGE_KEY = 'kaokhet_live_visibility_v1';
 
 let privacyZoneState = {
     enabled: false,
     lat: null,
     lng: null,
     radiusMeters: 150,
-    label: 'พื้นที่ส่วนตัว'
+    label: 'พื้นที่ส่วนตัว',
+    liveVisibility: 'all' // 'all' | 'friends' | 'clan' | 'hidden'
 };
 
 let privacyZoneLayerGroup = null;
 
 function getPrivacyClient() {
     return (typeof supabaseClient !== 'undefined' && supabaseClient) ? supabaseClient : null;
+}
+
+function normalizeLiveVisibility(val) {
+    const v = String(val || '').toLowerCase().trim();
+    if (['all', 'friends', 'clan', 'hidden'].includes(v)) return v;
+    return 'all';
+}
+
+function loadSavedLiveVisibility() {
+    try {
+        const raw = localStorage.getItem(PRIVACY_LIVE_VISIBILITY_STORAGE_KEY);
+        if (raw) return normalizeLiveVisibility(raw);
+    } catch (_) { }
+    return 'all';
+}
+
+function saveLocalLiveVisibility(val) {
+    try {
+        localStorage.setItem(PRIVACY_LIVE_VISIBILITY_STORAGE_KEY, normalizeLiveVisibility(val));
+    } catch (_) { }
 }
 
 async function resolvePrivacyUserId() {
@@ -37,25 +60,37 @@ async function resolvePrivacyUserId() {
 async function loadPrivacyZoneFromSupabase() {
     const client = getPrivacyClient();
     const userId = await resolvePrivacyUserId();
-    if (!client || !userId) return privacyZoneState;
+    const fallbackVisibility = loadSavedLiveVisibility();
+
+    if (!client || !userId) {
+        privacyZoneState.liveVisibility = fallbackVisibility;
+        renderPrivacyZoneOnMap();
+        return privacyZoneState;
+    }
 
     try {
         const { data, error } = await client
             .from('profiles')
-            .select('privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius, privacy_zone_label')
+            .select('privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius, privacy_zone_label, live_visibility')
             .eq('id', userId)
             .maybeSingle();
 
         if (!error && data) {
+            const nextVis = data.live_visibility ? normalizeLiveVisibility(data.live_visibility) : fallbackVisibility;
             privacyZoneState = {
                 enabled: Boolean(data.privacy_zone_enabled),
                 lat: data.privacy_zone_lat !== null && data.privacy_zone_lat !== undefined ? Number(data.privacy_zone_lat) : null,
                 lng: data.privacy_zone_lng !== null && data.privacy_zone_lng !== undefined ? Number(data.privacy_zone_lng) : null,
                 radiusMeters: Number(data.privacy_zone_radius) > 0 ? Number(data.privacy_zone_radius) : 150,
-                label: data.privacy_zone_label || 'พื้นที่ส่วนตัว'
+                label: data.privacy_zone_label || 'พื้นที่ส่วนตัว',
+                liveVisibility: nextVis
             };
+            saveLocalLiveVisibility(nextVis);
+        } else {
+            privacyZoneState.liveVisibility = fallbackVisibility;
         }
     } catch (err) {
+        privacyZoneState.liveVisibility = fallbackVisibility;
         console.warn('โหลด Privacy Zone จาก profiles ไม่สำเร็จ:', err.message);
     }
 
@@ -66,37 +101,60 @@ async function loadPrivacyZoneFromSupabase() {
 async function savePrivacyZoneToSupabase(nextConfig = {}) {
     const client = getPrivacyClient();
     const userId = await resolvePrivacyUserId();
-    if (!client || !userId) {
-        if (typeof showToast === 'function') showToast('⚠️ กรุณาล็อกอินก่อนบันทึก Privacy Zone');
-        return false;
-    }
+    const nextVisibility = nextConfig.liveVisibility !== undefined
+        ? normalizeLiveVisibility(nextConfig.liveVisibility)
+        : normalizeLiveVisibility(privacyZoneState.liveVisibility);
+
+    saveLocalLiveVisibility(nextVisibility);
 
     const merged = {
         enabled: nextConfig.enabled !== undefined ? Boolean(nextConfig.enabled) : privacyZoneState.enabled,
         lat: nextConfig.lat !== undefined ? (nextConfig.lat !== null ? Number(nextConfig.lat) : null) : privacyZoneState.lat,
         lng: nextConfig.lng !== undefined ? (nextConfig.lng !== null ? Number(nextConfig.lng) : null) : privacyZoneState.lng,
         radiusMeters: Number(nextConfig.radiusMeters) > 0 ? Number(nextConfig.radiusMeters) : (privacyZoneState.radiusMeters || 150),
-        label: (nextConfig.label || privacyZoneState.label || 'พื้นที่ส่วนตัว').trim()
+        label: (nextConfig.label || privacyZoneState.label || 'พื้นที่ส่วนตัว').trim(),
+        liveVisibility: nextVisibility
     };
 
+    if (!client || !userId) {
+        privacyZoneState = merged;
+        renderPrivacyZoneOnMap();
+        if (typeof showToast === 'function') showToast('🛡️ บันทึกการตั้งค่าความเป็นส่วนตัวในเครื่องแล้ว');
+        return true;
+    }
+
     try {
-        const { error } = await client
+        const payload = {
+            privacy_zone_enabled: merged.enabled,
+            privacy_zone_lat: merged.lat,
+            privacy_zone_lng: merged.lng,
+            privacy_zone_radius: merged.radiusMeters,
+            privacy_zone_label: merged.label
+        };
+
+        let { error } = await client
             .from('profiles')
-            .update({
-                privacy_zone_enabled: merged.enabled,
-                privacy_zone_lat: merged.lat,
-                privacy_zone_lng: merged.lng,
-                privacy_zone_radius: merged.radiusMeters,
-                privacy_zone_label: merged.label
-            })
+            .update({ ...payload, live_visibility: merged.liveVisibility })
             .eq('id', userId);
+
+        // สำรองกรณีตาราง profiles ยังไม่มีคอลัมน์ live_visibility
+        if (error && /live_visibility/i.test(error.message || '')) {
+            const retry = await client.from('profiles').update(payload).eq('id', userId);
+            error = retry.error;
+        }
 
         if (error) throw error;
 
         privacyZoneState = merged;
         renderPrivacyZoneOnMap();
+        if (typeof refreshSocialAvatarsOnMap === 'function') {
+            refreshSocialAvatarsOnMap(true);
+        }
+        if (typeof renderFogOfWarLayer === 'function') {
+            renderFogOfWarLayer(true);
+        }
         if (typeof showToast === 'function') {
-            showToast('🛡️ บันทึกการตั้งค่า Privacy Zone ลงฐานข้อมูลแล้ว');
+            showToast('🛡️ บันทึกการตั้งค่า Privacy Zone เรียบร้อยแล้ว');
         }
         return true;
     } catch (err) {
@@ -126,19 +184,12 @@ function isPointInsidePrivacyZone(lat, lng) {
     return false;
 }
 
+// คงพิกัดไว้เพื่อให้การคำนวณระยะทาง/เส้นทาง/กิจกรรมของตัวเองไม่ขาดช่วง
 function filterCoordinatesOutsidePrivacyZone(coords = []) {
-    if (!privacyZoneState.enabled) return coords;
-    return coords.filter((pt) => {
-        if (Array.isArray(pt) && pt.length >= 2) {
-            return !isPointInsidePrivacyZone(pt[0], pt[1]);
-        }
-        if (pt && typeof pt === 'object') {
-            return !isPointInsidePrivacyZone(pt.lat, pt.lng);
-        }
-        return true;
-    });
+    return Array.isArray(coords) ? coords : [];
 }
 
+// แสดงเส้นประรัศมีเฉพาะเจ้าของโซนบนแผนที่ของตัวเองเท่านั้น (ไม่ทำวงมืดทึบให้คนอื่นเห็น)
 function renderPrivacyZoneOnMap() {
     if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
 
@@ -155,10 +206,11 @@ function renderPrivacyZoneOnMap() {
             radius: Number(privacyZoneState.radiusMeters) || 150,
             color: '#8b5cf6',
             fillColor: '#a78bfa',
-            fillOpacity: 0.16,
+            fillOpacity: 0.08,
             weight: 2,
-            dashArray: '6, 6'
-        }).bindPopup(`🛡️ <b>${privacyZoneState.label || 'พื้นที่ส่วนตัว'}</b><br>รัศมี ${privacyZoneState.radiusMeters || 150} เมตร`);
+            dashArray: '6, 6',
+            interactive: false
+        });
 
         privacyZoneLayerGroup.addLayer(circle);
         if (!map.hasLayer(privacyZoneLayerGroup)) {
@@ -206,12 +258,14 @@ async function openPrivacyZoneModal() {
     const latEl = document.getElementById('pz-lat-input');
     const lngEl = document.getElementById('pz-lng-input');
     const radiusEl = document.getElementById('pz-radius-input');
+    const visEl = document.getElementById('pz-live-visibility-input');
 
     if (enabledEl) enabledEl.checked = Boolean(privacyZoneState.enabled);
     if (labelEl) labelEl.value = privacyZoneState.label || 'พื้นที่ส่วนตัว';
     if (latEl) latEl.value = privacyZoneState.lat ?? '';
     if (lngEl) lngEl.value = privacyZoneState.lng ?? '';
     if (radiusEl) radiusEl.value = Number(privacyZoneState.radiusMeters) > 0 ? Number(privacyZoneState.radiusMeters) : 150;
+    if (visEl) visEl.value = normalizeLiveVisibility(privacyZoneState.liveVisibility);
 
     if (typeof openTopLayer === 'function') {
         openTopLayer('privacy-zone-modal', 'flex');
@@ -259,10 +313,12 @@ async function submitPrivacyZoneForm() {
     const rawLat = document.getElementById('pz-lat-input')?.value;
     const rawLng = document.getElementById('pz-lng-input')?.value;
     const rawRadius = document.getElementById('pz-radius-input')?.value;
+    const rawVis = document.getElementById('pz-live-visibility-input')?.value;
 
     const lat = rawLat !== '' && rawLat !== undefined ? Number(rawLat) : null;
     const lng = rawLng !== '' && rawLng !== undefined ? Number(rawLng) : null;
     const radiusMeters = Number(rawRadius) > 0 ? Number(rawRadius) : 150;
+    const liveVisibility = normalizeLiveVisibility(rawVis !== undefined ? rawVis : privacyZoneState.liveVisibility);
 
     if (enabled && (!Number.isFinite(lat) || !Number.isFinite(lng))) {
         if (typeof showToast === 'function') showToast('⚠️ กรุณาระบุพิกัด Lat และ Lng ก่อนเปิดใช้งาน Privacy Zone');
@@ -274,7 +330,8 @@ async function submitPrivacyZoneForm() {
         label,
         lat: Number.isFinite(lat) ? lat : null,
         lng: Number.isFinite(lng) ? lng : null,
-        radiusMeters
+        radiusMeters,
+        liveVisibility
     });
 
     if (saved) {

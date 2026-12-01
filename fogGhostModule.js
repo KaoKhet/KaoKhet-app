@@ -226,20 +226,15 @@ async function fetchExploredEntriesFromSupabase() {
     const client = getFogClient();
     const myId = await resolveFogUserId();
 
-    // 1. ตำแหน่งปัจจุบันของผู้เล่น (เปิดรอบตัวทันทีแม้ยังไม่เคยเดิน)
+    // 1. ตำแหน่งปัจจุบันของผู้เล่น (เปิดรอบตัวเสมอเพื่อให้ตัวเราเห็นพื้นที่และทำงานต่อเนื่อง)
     const livePt = getCurrentLivePositionPoint();
     if (livePt) {
-        const hiddenBySelfZone = (typeof isPointInsidePrivacyZone === 'function')
-            ? isPointInsidePrivacyZone(livePt[0], livePt[1])
-            : false;
-        if (!hiddenBySelfZone) {
-            entries.push({
-                latLng: livePt,
-                radius: FOG_CLEAR_RADII.self,
-                source: 'self',
-                trackKey: 'live_self'
-            });
-        }
+        entries.push({
+            latLng: livePt,
+            radius: FOG_CLEAR_RADII.self,
+            source: 'self',
+            trackKey: 'live_self'
+        });
     }
 
     // 2. เส้นทางที่กำลังเดินอยู่ในรอบปัจจุบัน
@@ -358,9 +353,10 @@ function bindFogMapEvents() {
 
 function buildFogDataSignature(entries) {
     if (!Array.isArray(entries) || entries.length === 0) return 'empty';
-    const first = entries[0].latLng.map((n) => Number(n).toFixed(4)).join(',');
-    const last = entries[entries.length - 1].latLng.map((n) => Number(n).toFixed(4)).join(',');
-    return `${entries.length}|${first}|${last}`;
+    const first = entries[0].latLng.map((n) => Number(n).toFixed(5)).join(',');
+    const mid = entries[Math.floor(entries.length / 2)].latLng.map((n) => Number(n).toFixed(5)).join(',');
+    const last = entries[entries.length - 1].latLng.map((n) => Number(n).toFixed(5)).join(',');
+    return `${entries.length}|${first}|${mid}|${last}`;
 }
 
 function drawFogCanvasFromCache(entries = [], force = false) {

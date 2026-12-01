@@ -3,6 +3,7 @@
 // ==========================================
 let socialAvatarsLayerGroup = null;
 let isSocialAvatarsLoading = false;
+let pendingSocialAvatarsRefresh = false;
 const SOCIAL_AVATAR_VISIBLE_RADIUS_METERS = 3000;
 
 function escapeSocialHtml(val) {
@@ -21,7 +22,6 @@ function getClanThemeColor(clanName) {
     if (key.includes('gold') || key.includes('yellow') || key.includes('ทอง')) return '#f59e0b';
     return '#22c55e';
 }
-
 
 function ensureAvatarInfoCard() {
     let card = document.getElementById('kaokhet-avatar-info-card');
@@ -64,7 +64,6 @@ function positionAvatarInfoCardNearLatLng(card, latLng) {
         Math.min(window.innerWidth - cardWidth / 2 - 12, rawCenterX)
     );
 
-    // พยายามวางเหนือจุดอวาตาร์ก่อน ถ้าใกล้ขอบบนเกินไปให้วางใต้จุดอวาตาร์ และกันไม่ให้ลงไปทับแถบล่าง
     const maxBottomY = window.innerHeight - 235;
     let targetTop = mapRect.top + pt.y - cardHeight - 28;
     if (targetTop < mapRect.top + 12) {
@@ -130,6 +129,7 @@ function hideAvatarInfoCard() {
     const card = document.getElementById('kaokhet-avatar-info-card');
     if (card) card.style.display = 'none';
 }
+
 function buildAvatarBadgeHtml({ avatarUrl, label, borderColor, roleBadge, isSelf = false }) {
     const safeName = escapeSocialHtml(label || 'นักสำรวจ');
     const safeRole = escapeSocialHtml(roleBadge || '');
@@ -190,10 +190,19 @@ async function fetchSocialProfilesMap(client, userIds = []) {
     if (!client || cleanIds.length === 0) return profileMap;
 
     try {
-        const { data, error } = await client
+        let { data, error } = await client
             .from('profiles')
-            .select('id, display_name, avatar_url, clan, level, privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius')
+            .select('id, display_name, avatar_url, clan, level, privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius, live_visibility')
             .in('id', cleanIds);
+
+        if (error && /live_visibility/i.test(error.message || '')) {
+            const fallback = await client
+                .from('profiles')
+                .select('id, display_name, avatar_url, clan, level, privacy_zone_enabled, privacy_zone_lat, privacy_zone_lng, privacy_zone_radius')
+                .in('id', cleanIds);
+            data = fallback.data;
+            error = fallback.error;
+        }
 
         if (!error && Array.isArray(data)) {
             for (const row of data) {
@@ -206,10 +215,15 @@ async function fetchSocialProfilesMap(client, userIds = []) {
     return profileMap;
 }
 
-function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false) {
-    if (isSelf && typeof isPointInsidePrivacyZone === 'function') {
-        if (isPointInsidePrivacyZone(lat, lng)) return false;
-    }
+// เจ้าของบัญชีเห็นอวาตาร์ของตัวเองได้เสมอ ส่วนผู้เล่นอื่นจะถูกกรองตามโซนส่วนตัวและการมองเห็นสด
+function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false, relation = { isFriend: false, isClan: false }) {
+    if (isSelf) return true;
+
+    const visibility = String(profileRow?.live_visibility || 'all').toLowerCase();
+    if (visibility === 'hidden') return false;
+    if (visibility === 'friends' && !relation.isFriend) return false;
+    if (visibility === 'clan' && !relation.isClan) return false;
+
     if (profileRow && typeof isPointInsideCustomPrivacyZone === 'function') {
         const zone = {
             enabled: Boolean(profileRow.privacy_zone_enabled),
@@ -222,161 +236,164 @@ function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false) {
     return true;
 }
 
-async function refreshSocialAvatarsOnMap() {
+async function refreshSocialAvatarsOnMap(force = false) {
     if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
-    if (isSocialAvatarsLoading) return;
+    if (isSocialAvatarsLoading) {
+        pendingSocialAvatarsRefresh = true;
+        return;
+    }
     isSocialAvatarsLoading = true;
 
     try {
-        if (!socialAvatarsLayerGroup) {
-            socialAvatarsLayerGroup = L.layerGroup();
-        } else {
-            socialAvatarsLayerGroup.clearLayers();
-        }
-        if (!map.hasLayer(socialAvatarsLayerGroup)) {
-            socialAvatarsLayerGroup.addTo(map);
-        }
+        do {
+            pendingSocialAvatarsRefresh = false;
 
-        const client = typeof getFogClient === 'function' ? getFogClient() : supabaseClient;
-        const myId = typeof resolveFogUserId === 'function' ? await resolveFogUserId() : (currentUser?.id || null);
+            if (!socialAvatarsLayerGroup) {
+                socialAvatarsLayerGroup = L.layerGroup();
+            } else {
+                socialAvatarsLayerGroup.clearLayers();
+            }
+            if (!map.hasLayer(socialAvatarsLayerGroup)) {
+                socialAvatarsLayerGroup.addTo(map);
+            }
 
-        // 1. แสดงอวาตาร์ของตัวเองบนตำแหน่งปัจจุบัน/ล่าสุด
-        const livePt = typeof getCurrentLivePositionPoint === 'function' ? getCurrentLivePositionPoint() : null;
-        if (livePt && isAllowedByPrivacy(livePt[0], livePt[1], currentProfile, true)) {
-            const selfColor = getClanThemeColor(currentProfile?.clan || currentClan);
-            const selfName = currentProfile?.display_name || currentUser?.email?.split('@')[0] || 'ฉัน';
-            const selfAvatar = currentProfile?.avatar_url || '';
+            const client = typeof getFogClient === 'function' ? getFogClient() : supabaseClient;
+            const myId = typeof resolveFogUserId === 'function' ? await resolveFogUserId() : (currentUser?.id || null);
 
-            const selfMarker = L.marker([livePt[0], livePt[1]], {
-                icon: L.divIcon({
-                    className: 'kaokhet-social-avatar-icon',
-                    html: buildAvatarBadgeHtml({
-                        avatarUrl: selfAvatar,
-                        label: selfName,
+            const livePt = typeof getCurrentLivePositionPoint === 'function' ? getCurrentLivePositionPoint() : null;
+            if (livePt && isAllowedByPrivacy(livePt[0], livePt[1], currentProfile, true)) {
+                const selfColor = getClanThemeColor(currentProfile?.clan || currentClan);
+                const selfName = currentProfile?.display_name || currentUser?.email?.split('@')[0] || 'ฉัน';
+                const selfAvatar = currentProfile?.avatar_url || '';
+
+                const selfMarker = L.marker([livePt[0], livePt[1]], {
+                    icon: L.divIcon({
+                        className: 'kaokhet-social-avatar-icon',
+                        html: buildAvatarBadgeHtml({
+                            avatarUrl: selfAvatar,
+                            label: selfName,
+                            borderColor: selfColor,
+                            roleBadge: (typeof isTracking !== 'undefined' && isTracking) ? '🏃' : '★',
+                            isSelf: true
+                        }),
+                        iconSize: [52, 66],
+                        iconAnchor: [26, 26],
+                        popupAnchor: [0, -24]
+                    }),
+                    zIndexOffset: 600
+                });
+
+                selfMarker.on('click', () => {
+                    const inPrivateZone = typeof isPointInsidePrivacyZone === 'function' && isPointInsidePrivacyZone(livePt[0], livePt[1]);
+                    showAvatarInfoCard({
+                        title: `${selfName} (คุณ)`,
+                        subtitle: `โปรไฟล์ของคุณ · Lv.${Number(currentProfile?.level || 1)}`,
+                        detail: `สถานะ: ${(typeof isTracking !== 'undefined' && isTracking) ? 'กำลังออกสำรวจ/วิ่ง' : 'พร้อมออกสำรวจ'}`,
+                        meta: inPrivateZone ? 'อยู่ในโซนส่วนตัว (ซ่อนจากผู้อื่น)' : 'พิกัดปัจจุบันของคุณ',
                         borderColor: selfColor,
-                        roleBadge: isTracking ? '🏃' : '★',
-                        isSelf: true
-                    }),
-                    iconSize: [52, 66],
-                    iconAnchor: [26, 26],
-                    popupAnchor: [0, -24]
-                }),
-                zIndexOffset: 600
-            });
-
-            selfMarker.on('click', () => {
-                showAvatarInfoCard({
-                    title: `${selfName} (คุณ)`,
-                    subtitle: `โปรไฟล์ของคุณ · Lv.${Number(currentProfile?.level || 1)}`,
-                    detail: `สถานะ: ${isTracking ? 'กำลังออกสำรวจ/วิ่ง' : 'พร้อมออกสำรวจ'}`,
-                    meta: 'พิกัดปัจจุบันของคุณ',
-                    borderColor: selfColor,
-                    latLng: [livePt[0], livePt[1]],
-                    avatarUrl: selfAvatar,
-                    clanLabel: currentProfile?.clan || currentClan || ''
+                        latLng: [livePt[0], livePt[1]],
+                        avatarUrl: selfAvatar,
+                        clanLabel: currentProfile?.clan || currentClan || ''
+                    });
                 });
-            });
-            selfMarker.addTo(socialAvatarsLayerGroup);
+                selfMarker.addTo(socialAvatarsLayerGroup);
 
-            // วงรัศมีระยะมองเห็นรอบตัวผู้เล่น
-            L.circle([livePt[0], livePt[1]], {
-                radius: SOCIAL_AVATAR_VISIBLE_RADIUS_METERS,
-                color: selfColor,
-                weight: 1,
-                opacity: 0.22,
-                fillColor: selfColor,
-                fillOpacity: 0.03,
-                interactive: false
-            }).addTo(socialAvatarsLayerGroup);
-        }
-
-        if (!client || !myId) return;
-
-        const friendIds = typeof resolveFriendUserIds === 'function' ? await resolveFriendUserIds(client, myId) : [];
-        const clanIds = typeof resolveClanMemberUserIds === 'function' ? await resolveClanMemberUserIds(client, myId) : [];
-        const friendSet = new Set(friendIds);
-        const clanSet = new Set(clanIds);
-        const peerIds = [...new Set([...friendIds, ...clanIds].filter((id) => id && id !== myId))];
-
-        if (peerIds.length === 0) return;
-
-        const profileMap = await fetchSocialProfilesMap(client, peerIds);
-        const { data: recentJourneys, error } = await client
-            .from('journeys')
-            .select('user_id, path_coordinates, started_at, ended_at, is_captured, activity_title')
-            .in('user_id', peerIds)
-            .order('started_at', { ascending: false })
-            .limit(200);
-
-        if (error || !Array.isArray(recentJourneys)) return;
-
-        const latestByUser = new Map();
-        for (const row of recentJourneys) {
-            if (!row?.user_id || latestByUser.has(row.user_id)) continue;
-            const coordInfo = extractLatestCoordFromJourney(row);
-            if (coordInfo) {
-                latestByUser.set(row.user_id, coordInfo);
-            }
-        }
-
-        const anchorLatLng = livePt || (map.getCenter ? [map.getCenter().lat, map.getCenter().lng] : null);
-
-        for (const [peerId, info] of latestByUser.entries()) {
-            const prof = profileMap[peerId] || {};
-            if (!isAllowedByPrivacy(info.lat, info.lng, prof, false)) continue;
-
-            if (anchorLatLng && typeof map.distance === 'function') {
-                const distMeters = map.distance(anchorLatLng, [info.lat, info.lng]);
-                if (distMeters > SOCIAL_AVATAR_VISIBLE_RADIUS_METERS) continue;
+                L.circle([livePt[0], livePt[1]], {
+                    radius: SOCIAL_AVATAR_VISIBLE_RADIUS_METERS,
+                    color: selfColor,
+                    weight: 1,
+                    opacity: 0.22,
+                    fillColor: selfColor,
+                    fillOpacity: 0.03,
+                    interactive: false
+                }).addTo(socialAvatarsLayerGroup);
             }
 
-            const isFriend = friendSet.has(peerId);
-            const isClan = clanSet.has(peerId);
-            const relationLabel = isFriend && isClan ? 'เพื่อน & คนในแคลน' : isFriend ? 'เพื่อน' : 'คนในแคลน';
-            const roleBadge = isFriend && isClan ? '🤝⚔️' : isFriend ? '🤝' : '⚔️';
-            const borderColor = getClanThemeColor(prof.clan || (isClan ? 'gold' : 'blue'));
-            const displayName = prof.display_name || 'นักสำรวจ';
+            if (!client || !myId) continue;
 
-            const peerMarker = L.marker([info.lat, info.lng], {
-                icon: L.divIcon({
-                    className: 'kaokhet-social-avatar-icon',
-                    html: buildAvatarBadgeHtml({
-                        avatarUrl: prof.avatar_url || '',
-                        label: displayName,
+            const friendIds = typeof resolveFriendUserIds === 'function' ? await resolveFriendUserIds(client, myId) : [];
+            const clanIds = typeof resolveClanMemberUserIds === 'function' ? await resolveClanMemberUserIds(client, myId) : [];
+            const friendSet = new Set(friendIds);
+            const clanSet = new Set(clanIds);
+            const peerIds = [...new Set([...friendIds, ...clanIds].filter((id) => id && id !== myId))];
+
+            if (peerIds.length === 0) continue;
+
+            const profileMap = await fetchSocialProfilesMap(client, peerIds);
+            const { data: recentJourneys, error } = await client
+                .from('journeys')
+                .select('user_id, path_coordinates, started_at, ended_at, is_captured, activity_title')
+                .in('user_id', peerIds)
+                .order('started_at', { ascending: false })
+                .limit(200);
+
+            if (error || !Array.isArray(recentJourneys)) continue;
+
+            const latestByUser = new Map();
+            for (const row of recentJourneys) {
+                if (!row?.user_id || latestByUser.has(row.user_id)) continue;
+                const coordInfo = extractLatestCoordFromJourney(row);
+                if (coordInfo) {
+                    latestByUser.set(row.user_id, coordInfo);
+                }
+            }
+
+            const anchorLatLng = livePt || (map.getCenter ? [map.getCenter().lat, map.getCenter().lng] : null);
+
+            for (const [peerId, info] of latestByUser.entries()) {
+                const prof = profileMap[peerId] || {};
+                const isFriend = friendSet.has(peerId);
+                const isClan = clanSet.has(peerId);
+
+                if (!isAllowedByPrivacy(info.lat, info.lng, prof, false, { isFriend, isClan })) continue;
+
+                if (anchorLatLng && typeof map.distance === 'function') {
+                    const distMeters = map.distance(anchorLatLng, [info.lat, info.lng]);
+                    if (distMeters > SOCIAL_AVATAR_VISIBLE_RADIUS_METERS) continue;
+                }
+
+                const relationLabel = isFriend && isClan ? 'เพื่อน & คนในแคลน' : isFriend ? 'เพื่อน' : 'คนในแคลน';
+                const roleBadge = isFriend && isClan ? '🤝⚔️' : isFriend ? '🤝' : '⚔️';
+                const borderColor = getClanThemeColor(prof.clan || (isClan ? 'gold' : 'blue'));
+                const displayName = prof.display_name || 'นักสำรวจ';
+
+                const peerMarker = L.marker([info.lat, info.lng], {
+                    icon: L.divIcon({
+                        className: 'kaokhet-social-avatar-icon',
+                        html: buildAvatarBadgeHtml({
+                            avatarUrl: prof.avatar_url || '',
+                            label: displayName,
+                            borderColor,
+                            roleBadge,
+                            isSelf: false
+                        }),
+                        iconSize: [44, 58],
+                        iconAnchor: [22, 22],
+                        popupAnchor: [0, -20]
+                    }),
+                    zIndexOffset: 500
+                });
+
+                peerMarker.on('click', () => {
+                    const timeText = info.updatedAt
+                        ? new Date(info.updatedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                        : 'ล่าสุด';
+
+                    showAvatarInfoCard({
+                        title: displayName,
+                        subtitle: `โปรไฟล์${relationLabel} · Lv.${Number(prof.level || 1)}`,
+                        detail: `กิจกรรมล่าสุด: ${info.activityTitle}`,
+                        meta: `อัปเดต: ${timeText}`,
                         borderColor,
-                        roleBadge,
-                        isSelf: false
-                    }),
-                    iconSize: [44, 58],
-                    iconAnchor: [22, 22],
-                    popupAnchor: [0, -20]
-                }),
-                zIndexOffset: 500
-            });
-
-            const timeText = info.updatedAt
-                ? new Date(info.updatedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-                : 'ล่าสุด';
-
-            peerMarker.on('click', () => {
-                const timeText = info.updatedAt
-                    ? new Date(info.updatedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-                    : 'ล่าสุด';
-
-                showAvatarInfoCard({
-                    title: displayName,
-                    subtitle: `โปรไฟล์${relationLabel} · Lv.${Number(prof.level || 1)}`,
-                    detail: `กิจกรรมล่าสุด: ${info.activityTitle}`,
-                    meta: `อัปเดต: ${timeText}`,
-                    borderColor,
-                    latLng: [info.lat, info.lng],
-                    avatarUrl: prof.avatar_url || '',
-                    clanLabel: prof.clan || ''
+                        latLng: [info.lat, info.lng],
+                        avatarUrl: prof.avatar_url || '',
+                        clanLabel: prof.clan || ''
+                    });
                 });
-            });
 
-            peerMarker.addTo(socialAvatarsLayerGroup);
-        }
+                peerMarker.addTo(socialAvatarsLayerGroup);
+            }
+        } while (pendingSocialAvatarsRefresh || force === 'retry');
     } finally {
         isSocialAvatarsLoading = false;
     }
