@@ -10,15 +10,13 @@ if (window.supabase) {
 }
 
 let currentUser = null;
-let currentClan = localStorage.getItem('strive_clan') || 'green';
+let currentClan = localStorage.getItem('strive_clan') || 'none';
 let currentProfile = {
   clan: currentClan,
-  points: 250,
-  xp: 450,
-  level: 3
+  points: 0,
+  xp: 0,
+  level: 1
 };
-
-let stamina = 100;
 
 // ==========================================
 // 🛡️ ระบบจัดการเลเยอร์กลาง (Dynamic Layer Manager)
@@ -590,13 +588,6 @@ function updateStats() {
   if (statStepsEl) statStepsEl.textContent = steps.toLocaleString();
   if (statCalEl) statCalEl.textContent = calories;
 
-  const staminaTextEl = document.getElementById('stat-stamina-text');
-  const staminaPercentEl = document.getElementById('stat-stamina-percent');
-  const staminaFillEl = document.getElementById('stat-stamina-fill');
-  if (staminaTextEl) staminaTextEl.textContent = `ความคืบหน้า: ${stamina}/100 คะแนน`;
-  if (staminaPercentEl) staminaPercentEl.textContent = `${stamina}%`;
-  if (staminaFillEl) staminaFillEl.style.width = `${stamina}%`;
-
   const detailDistEl = document.getElementById('detail-distance');
   const detailTimeEl = document.getElementById('detail-time');
   const detailPaceEl = document.getElementById('detail-pace');
@@ -620,10 +611,8 @@ function updateStats() {
 }
 
 function startTracking() {
-  if (stamina <= 0) {
-    showToast('⚠️ พลังงาน (Stamina) ของคุณหมดแล้ว!');
-    return;
-  }
+  isTracking = true;
+  startTime = Date.now();
 
   isTracking = true;
   startTime = Date.now();
@@ -667,7 +656,6 @@ function processNewCoordinate(lat, lng) {
     totalDistance += dist;
     if (dist > 0.0005) {
       steps += Math.floor(dist * 1300);
-      stamina = Math.max(0, stamina - 1);
     }
 
     if (totalDistance > 0.1 && startingPoint) {
@@ -765,11 +753,6 @@ function renderStrategicLandmarks() {
   if (!map) return;
   if (landmarkLayerGroup) map.removeLayer(landmarkLayerGroup);
   landmarkLayerGroup = L.layerGroup();
-
-  const mockLandmarks = [
-    { lat: 13.738, lng: 100.525, name: '🏰 หอคอยโบนัสแต้ม x2' },
-    { lat: 13.734, lng: 100.520, name: '⚡ จุดฟื้นฟูพลังงาน Stamina' }
-  ];
 
   mockLandmarks.forEach(lm => {
     const marker = L.marker([lm.lat, lm.lng], {
@@ -870,7 +853,7 @@ function stopTracking() {
   const stepsVal = typeof steps !== 'undefined' ? Number(steps) || 0 : 0;
   const calVal = Math.round(stepsVal * 0.04);
   const cadenceVal = elapsed > 0 ? Math.round((stepsVal / elapsed) * 60) : 0;
-  const heartVal = typeof avgHeartRate !== 'undefined' ? avgHeartRate : 125;
+  const heartVal = typeof avgHeartRate !== 'undefined' ? avgHeartRate : 0;
 
   const elDist = document.getElementById('summary-distance');
   if (elDist) elDist.textContent = `${distKm} กม.`;
