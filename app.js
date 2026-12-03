@@ -1034,6 +1034,10 @@ async function executeDatabaseInsert() {
       await contributeDistanceToRaidBoss(currentDistKm);
     }
 
+    if (typeof loadAndSyncWeeklyCaptureQuest === 'function' && fairPlay.passed) {
+      await loadAndSyncWeeklyCaptureQuest();
+    }
+
     if (!fairPlay.passed) {
       console.warn('🚨 [ANTI-CHEAT LOG]:', fairPlay.logSummary);
       showToast('⚠️ รอบนี้เข้าข่ายความเร็ว/พิกัดผิดปกติ ระบบจึงงดนับพอยต์ XP และการยึดพื้นที่ชั่วคราว');
@@ -1206,6 +1210,10 @@ async function loadHistoryData() {
     document.getElementById('total-stat-steps').textContent = totalStepsCount.toLocaleString();
     document.getElementById('total-stat-captured').textContent = totalCapturedCount + ' โซน';
     container.innerHTML = html;
+
+    if (typeof loadAndSyncWeeklyCaptureQuest === 'function') {
+      await loadAndSyncWeeklyCaptureQuest(journeys);
+    }
   } catch (err) {
     container.innerHTML = '<div style="text-align:center; color:#ef4444; padding:20px;">❌ โหลดข้อมูลประวัติไม่สำเร็จ</div>';
   }
@@ -1279,4 +1287,195 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', initKaoKhetApp);
 } else {
   initKaoKhetApp();
+}
+
+// ============================================================================
+// 🎯 ระบบภารกิจรายสัปดาห์: ยึดพื้นที่สะสม 5,000 ตร.ม. (รางวัล +50 Points / +100 XP)
+// ============================================================================
+const WEEKLY_CAPTURE_QUEST_CONFIG = {
+  targetSqm: 5000,      // เป้าหมายพื้นที่สะสมรายสัปดาห์ (ตารางเมตร)
+  rewardPoints: 50,     // รางวัลพอยต์เมื่อทำสำเร็จ
+  rewardXp: 100         // รางวัล XP เมื่อทำสำเร็จ
+};
+
+// 1. คำนวณรหัสสัปดาห์ปัจจุบัน (จันทร์ 00:00 น. - อาทิตย์ 23:59 น. ตามเวลาไทย)
+function getWeeklyQuestPeriodInfo() {
+  const now = new Date();
+  const thaiNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
+  const dayOfWeek = thaiNow.getDay(); // 0=อาทิตย์, 1=จันทร์, ..., 6=เสาร์
+  const diffToMonday = (dayOfWeek + 6) % 7;
+
+  const monday = new Date(thaiNow);
+  monday.setDate(thaiNow.getDate() - diffToMonday);
+  monday.setHours(0, 0, 0, 0);
+
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  sunday.setHours(23, 59, 59, 999);
+
+  // แปลงกลับเป็น UTC ISO string โดยชดเชย +07:00
+  const startUtcIso = new Date(monday.getTime() - 7 * 60 * 60 * 1000).toISOString();
+  const endUtcIso = new Date(sunday.getTime() - 7 * 60 * 60 * 1000).toISOString();
+
+  const weekKey = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+  return { weekKey, startUtcIso, endUtcIso };
+}
+
+// 2. คำนวณพื้นที่รูปหลายเหลี่ยมจากพิกัด GPS [lat, lng] เป็น ตารางเมตร (ตร.ม.)
+function calculatePolygonAreaSqm(coords) {
+  if (!Array.isArray(coords) || coords.length < 3) return 0;
+
+  const validPts = coords
+    .filter(pt => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
+    .map(pt => [Number(pt[0]), Number(pt[1])]);
+
+  if (validPts.length < 3) return 0;
+
+  const earthRadius = 6378137; // รัศมีโลก (เมตร)
+  const rad = Math.PI / 180;
+  const refLat = validPts.reduce((sum, p) => sum + p[0], 0) / validPts.length;
+  const cosLat = Math.cos(refLat * rad);
+
+  // แปลงเป็นพิกัดระนาบเมตร (x, y) รอบจุดศูนย์กลางแล้วคำนวณ Shoelace
+  let area2 = 0;
+  for (let i = 0; i < validPts.length; i++) {
+    const [lat1, lng1] = validPts[i];
+    const [lat2, lng2] = validPts[(i + 1) % validPts.length];
+
+    const x1 = lng1 * rad * earthRadius * cosLat;
+    const y1 = lat1 * rad * earthRadius;
+    const x2 = lng2 * rad * earthRadius * cosLat;
+    const y2 = lat2 * rad * earthRadius;
+
+    area2 += (x1 * y2 - x2 * y1);
+  }
+
+  return Math.max(0, Math.round(Math.abs(area2) / 2));
+}
+
+// 3. โหลดข้อมูลคำนวณภารกิจรายสัปดาห์ + จ่ายรางวัลอัตโนมัติ + อัปเดต UI
+async function loadAndSyncWeeklyCaptureQuest(prefetchedJourneys = null) {
+  const container = document.getElementById('quest-list-container');
+  if (!supabaseClient || !currentUser?.id) return;
+
+  const { weekKey, startUtcIso, endUtcIso } = getWeeklyQuestPeriodInfo();
+  const claimStorageKey = `kaokhet_weekly_capture_quest_${currentUser.id}_${weekKey}`;
+
+  try {
+    let weeklyCapturedJourneys = [];
+
+    if (Array.isArray(prefetchedJourneys)) {
+      weeklyCapturedJourneys = prefetchedJourneys.filter(j => {
+        if (!j || !j.is_captured) return false;
+        const ts = j.ended_at || j.started_at;
+        return ts && ts >= startUtcIso && ts <= endUtcIso;
+      });
+    } else {
+      const { data, error } = await supabaseClient
+        .from('journeys')
+        .select('id, path_coordinates, is_captured, started_at, ended_at')
+        .eq('user_id', currentUser.id)
+        .eq('is_captured', true)
+        .gte('started_at', startUtcIso)
+        .lte('started_at', endUtcIso);
+
+      if (!error && Array.isArray(data)) {
+        weeklyCapturedJourneys = data;
+      }
+    }
+
+    // รวมพื้นที่ยึดครองสะสมในสัปดาห์นี้ (นับทุกครั้งที่เข้าเกณฑ์ยึดพื้นที่ แม้จุดเดิม)
+    let totalCapturedSqm = 0;
+    weeklyCapturedJourneys.forEach(trip => {
+      totalCapturedSqm += calculatePolygonAreaSqm(trip.path_coordinates);
+    });
+
+    const targetSqm = WEEKLY_CAPTURE_QUEST_CONFIG.targetSqm;
+    const isCompleted = totalCapturedSqm >= targetSqm;
+    const progressPct = Math.min(100, Math.round((totalCapturedSqm / targetSqm) * 100));
+    let isRewardClaimed = localStorage.getItem(claimStorageKey) === 'true';
+
+    // 4. หากทำครบ 5,000 ตร.ม. และยังไม่เคยรับรางวัลของสัปดาห์นี้ -> จ่ายรางวัลทันที
+    if (isCompleted && !isRewardClaimed) {
+      localStorage.setItem(claimStorageKey, 'true'); // ล็อกกันจ่ายซ้ำระหว่างอัปเดต DB
+      isRewardClaimed = true;
+
+      const { data: profileRow, error: fetchErr } = await supabaseClient
+        .from('profiles')
+        .select('points, xp, level')
+        .eq('id', currentUser.id)
+        .maybeSingle();
+
+      if (!fetchErr && profileRow) {
+        const nextPoints = (Number(profileRow.points) || 0) + WEEKLY_CAPTURE_QUEST_CONFIG.rewardPoints;
+        const nextXp = (Number(profileRow.xp) || 0) + WEEKLY_CAPTURE_QUEST_CONFIG.rewardXp;
+        const nextLevel = Math.floor(nextXp / 200) + 1;
+
+        const { error: updateErr } = await supabaseClient
+          .from('profiles')
+          .update({
+            points: nextPoints,
+            xp: nextXp,
+            level: Math.max(Number(profileRow.level) || 1, nextLevel)
+          })
+          .eq('id', currentUser.id);
+
+        if (!updateErr) {
+          currentProfile.points = nextPoints;
+          currentProfile.xp = nextXp;
+          currentProfile.level = Math.max(Number(profileRow.level) || 1, nextLevel);
+
+          if (typeof updateProfileUI === 'function') {
+            updateProfileUI();
+          }
+          if (typeof showToast === 'function') {
+            showToast(
+              `🎉 สำเร็จภารกิจสัปดาห์! ยึดพื้นที่ครบ ${targetSqm.toLocaleString()} ตร.ม. รับ +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardPoints} Points และ +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardXp} XP!`
+            );
+          }
+        } else {
+          // ปลดล็อกหากอัปเดต DB ไม่สำเร็จเพื่อให้ลองใหม่ได้
+          localStorage.removeItem(claimStorageKey);
+          isRewardClaimed = false;
+        }
+      }
+    }
+
+    // 5. อัปเดตการแสดงผลใน #quest-list-container (หน้าประวัติ)
+    if (container) {
+      const badgeHtml = isCompleted
+        ? `<span style="background:#dcfce7; color:#15803d; font-size:11px; padding:4px 10px; border-radius:12px; font-weight:700; white-space:nowrap;">✅ สำเร็จแล้ว</span>`
+        : `<span style="background:#fef3c7; color:#b45309; font-size:11px; padding:4px 10px; border-radius:12px; font-weight:600; white-space:nowrap;">กำลังทำ (${progressPct}%)</span>`;
+
+      container.innerHTML = `
+        <div style="background:#fff; padding:14px 16px; border-radius:14px; margin-bottom:10px; box-shadow:0 2px 8px rgba(0,0,0,0.04); border:1px solid ${isCompleted ? '#86efac' : '#f3f4f6'};">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div>
+              <div style="font-size:14px; font-weight:700; color:#1f2937;">
+                วิ่งยึดพื้นที่สะสม ${targetSqm.toLocaleString()} ตร.ม. <span style="font-size:11px; font-weight:600; color:#6b7280;">(รายสัปดาห์)</span>
+              </div>
+              <div style="font-size:12px; color:#16a34a; font-weight:600; margin-top:2px;">
+                รางวัล: +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardPoints} Points / +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardXp} XP
+              </div>
+            </div>
+            ${badgeHtml}
+          </div>
+
+          <div style="margin-top:10px;">
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:#4b5563; margin-bottom:4px;">
+              <span>พื้นที่สะสมสัปดาห์นี้ (${weeklyCapturedJourneys.length} รอบ)</span>
+              <span style="font-weight:700; color:${isCompleted ? '#16a34a' : '#1f2937'};">
+                ${totalCapturedSqm.toLocaleString()} / ${targetSqm.toLocaleString()} ตร.ม.
+              </span>
+            </div>
+            <div style="width:100%; height:7px; background:#f3f4f6; border-radius:999px; overflow:hidden;">
+              <div style="width:${progressPct}%; height:100%; background:${isCompleted ? '#22c55e' : 'linear-gradient(90deg, #f59e0b, #22c55e)'}; border-radius:999px; transition:width 0.3s ease;"></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+  } catch (err) {
+    console.error('loadAndSyncWeeklyCaptureQuest error:', err);
+  }
 }

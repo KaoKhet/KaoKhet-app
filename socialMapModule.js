@@ -184,6 +184,71 @@ function extractLatestCoordFromJourney(row) {
     return null;
 }
 
+// เจ้าของบัญชีเห็นอวาตาร์ของตัวเองได้เสมอ ส่วนผู้เล่นอื่นจะถูกกรองตามโซนส่วนตัวและการมองเห็นสด
+function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false, relation = { isFriend: false, isClan: false }) {
+    if (isSelf) return true;
+
+    const visibility = String(profileRow?.live_visibility || 'all').toLowerCase();
+    if (visibility === 'hidden') return false;
+    if (visibility === 'friends' && !relation.isFriend) return false;
+    if (visibility === 'clan' && !relation.isClan) return false;
+
+    if (profileRow && typeof isPointInsideCustomPrivacyZone === 'function') {
+        const zone = {
+            enabled: Boolean(profileRow.privacy_zone_enabled),
+            lat: profileRow.privacy_zone_lat,
+            lng: profileRow.privacy_zone_lng,
+            radiusMeters: profileRow.privacy_zone_radius
+        };
+        if (isPointInsideCustomPrivacyZone(lat, lng, zone)) return false;
+    }
+    return true;
+}
+
+async function fetchClansLookup(client) {
+    if (!client) return [];
+    try {
+        const { data, error } = await client
+            .from('clans')
+            .select('id, name, tag');
+        if (!error && Array.isArray(data)) {
+            return data;
+        }
+    } catch (err) {
+        console.warn('โหลดตาราง clans ไม่สำเร็จ:', err);
+    }
+    return [];
+}
+
+function resolveClanBadgeText(rawClan, clansList = []) {
+    const raw = String(rawClan || '').trim();
+    if (!raw || ['none', 'empty', 'null', 'undefined'].includes(raw.toLowerCase())) {
+        return '';
+    }
+
+    const lower = raw.toLowerCase();
+    const matched = clansList.find((c) => {
+        const id = String(c?.id || '').toLowerCase();
+        const name = String(c?.name || '').toLowerCase();
+        const tag = String(c?.tag || '').toLowerCase();
+        return id === lower || name === lower || tag === lower || tag.includes(lower);
+    });
+
+    if (matched) {
+        return matched.tag ? `${matched.name} (${matched.tag})` : matched.name;
+    }
+
+    // ถ้าค่าเป็นชื่อสี (เช่น green/blue/red/gold) แต่ยังไม่ตรงกับ name/tag ในตาราง clans
+    // ให้ดึงชื่อแคลนแรกจากตาราง clans มาใช้ชั่วคราวแทนการโชว์ชื่อสี
+    const isColorWord = ['green', 'blue', 'red', 'gold', 'yellow'].includes(lower);
+    if (isColorWord && Array.isArray(clansList) && clansList.length > 0) {
+        const fallbackClan = clansList[0];
+        return fallbackClan.tag ? `${fallbackClan.name} (${fallbackClan.tag})` : fallbackClan.name;
+    }
+
+    return raw;
+}
+
 async function fetchSocialProfilesMap(client, userIds = []) {
     const cleanIds = [...new Set((userIds || []).filter(Boolean))];
     const profileMap = {};
@@ -215,27 +280,6 @@ async function fetchSocialProfilesMap(client, userIds = []) {
     return profileMap;
 }
 
-// เจ้าของบัญชีเห็นอวาตาร์ของตัวเองได้เสมอ ส่วนผู้เล่นอื่นจะถูกกรองตามโซนส่วนตัวและการมองเห็นสด
-function isAllowedByPrivacy(lat, lng, profileRow, isSelf = false, relation = { isFriend: false, isClan: false }) {
-    if (isSelf) return true;
-
-    const visibility = String(profileRow?.live_visibility || 'all').toLowerCase();
-    if (visibility === 'hidden') return false;
-    if (visibility === 'friends' && !relation.isFriend) return false;
-    if (visibility === 'clan' && !relation.isClan) return false;
-
-    if (profileRow && typeof isPointInsideCustomPrivacyZone === 'function') {
-        const zone = {
-            enabled: Boolean(profileRow.privacy_zone_enabled),
-            lat: profileRow.privacy_zone_lat,
-            lng: profileRow.privacy_zone_lng,
-            radiusMeters: profileRow.privacy_zone_radius
-        };
-        if (isPointInsideCustomPrivacyZone(lat, lng, zone)) return false;
-    }
-    return true;
-}
-
 async function refreshSocialAvatarsOnMap(force = false) {
     if (typeof map === 'undefined' || !map || typeof L === 'undefined') return;
     if (isSocialAvatarsLoading) {
@@ -259,12 +303,15 @@ async function refreshSocialAvatarsOnMap(force = false) {
 
             const client = typeof getFogClient === 'function' ? getFogClient() : supabaseClient;
             const myId = typeof resolveFogUserId === 'function' ? await resolveFogUserId() : (currentUser?.id || null);
+            const clansList = await fetchClansLookup(client);
 
             const livePt = typeof getCurrentLivePositionPoint === 'function' ? getCurrentLivePositionPoint() : null;
             if (livePt && isAllowedByPrivacy(livePt[0], livePt[1], currentProfile, true)) {
-                const selfColor = getClanThemeColor(currentProfile?.clan || currentClan);
+                const rawSelfClan = currentProfile?.clan || currentClan || '';
+                const selfColor = getClanThemeColor(rawSelfClan);
                 const selfName = currentProfile?.display_name || currentUser?.email?.split('@')[0] || 'ฉัน';
                 const selfAvatar = currentProfile?.avatar_url || '';
+                const selfClanLabel = resolveClanBadgeText(rawSelfClan, clansList);
 
                 const selfMarker = L.marker([livePt[0], livePt[1]], {
                     icon: L.divIcon({
@@ -285,15 +332,28 @@ async function refreshSocialAvatarsOnMap(force = false) {
 
                 selfMarker.on('click', () => {
                     const inPrivateZone = typeof isPointInsidePrivacyZone === 'function' && isPointInsidePrivacyZone(livePt[0], livePt[1]);
+                    const visibilityMode = String(currentProfile?.live_visibility || 'all').toLowerCase();
+
+                    let statusMeta = 'อยู่นอกโซนส่วนตัว · แชร์พิกัดสาธารณะ';
+                    if (inPrivateZone) {
+                        statusMeta = 'อยู่ในโซนส่วนตัว (ซ่อนจากผู้อื่น)';
+                    } else if (visibilityMode === 'hidden') {
+                        statusMeta = 'ซ่อนพิกัดสดจากผู้อื่น (โหมดส่วนตัว)';
+                    } else if (visibilityMode === 'friends') {
+                        statusMeta = 'อยู่นอกโซนส่วนตัว · แชร์พิกัดเฉพาะเพื่อน';
+                    } else if (visibilityMode === 'clan') {
+                        statusMeta = 'อยู่นอกโซนส่วนตัว · แชร์พิกัดเฉพาะคนในแคลน';
+                    }
+
                     showAvatarInfoCard({
                         title: `${selfName} (คุณ)`,
                         subtitle: `โปรไฟล์ของคุณ · Lv.${Number(currentProfile?.level || 1)}`,
                         detail: `สถานะ: ${(typeof isTracking !== 'undefined' && isTracking) ? 'กำลังออกสำรวจ/วิ่ง' : 'พร้อมออกสำรวจ'}`,
-                        meta: inPrivateZone ? 'อยู่ในโซนส่วนตัว (ซ่อนจากผู้อื่น)' : 'พิกัดปัจจุบันของคุณ',
+                        meta: statusMeta,
                         borderColor: selfColor,
                         latLng: [livePt[0], livePt[1]],
                         avatarUrl: selfAvatar,
-                        clanLabel: currentProfile?.clan || currentClan || ''
+                        clanLabel: selfClanLabel
                     });
                 });
                 selfMarker.addTo(socialAvatarsLayerGroup);
@@ -356,6 +416,7 @@ async function refreshSocialAvatarsOnMap(force = false) {
                 const roleBadge = isFriend && isClan ? '🤝⚔️' : isFriend ? '🤝' : '⚔️';
                 const borderColor = getClanThemeColor(prof.clan || (isClan ? 'gold' : 'blue'));
                 const displayName = prof.display_name || 'นักสำรวจ';
+                const peerClanLabel = resolveClanBadgeText(prof.clan, clansList);
 
                 const peerMarker = L.marker([info.lat, info.lng], {
                     icon: L.divIcon({
@@ -387,7 +448,7 @@ async function refreshSocialAvatarsOnMap(force = false) {
                         borderColor,
                         latLng: [info.lat, info.lng],
                         avatarUrl: prof.avatar_url || '',
-                        clanLabel: prof.clan || ''
+                        clanLabel: peerClanLabel
                     });
                 });
 
