@@ -2,21 +2,50 @@
 // 🏪 shopService.js — จัดการข้อมูลร้านค้าและสปอนเซอร์
 // ==========================================
 
+async function getApprovedMerchantUserIds() {
+  if (!supabaseClient) return new Set();
+
+  const { data, error } = await supabaseClient
+    .from('merchant_requests')
+    .select('user_id, status')
+    .eq('status', 'approved');
+
+  if (error) {
+    console.error('Error fetching approved merchant_requests:', error);
+    return new Set();
+  }
+
+  return new Set(
+    (data || [])
+      .map((row) => row?.user_id)
+      .filter(Boolean)
+      .map((id) => String(id))
+  );
+}
+
 /**
- * ดึงรายการร้านค้าหรือสปอนเซอร์ทั้งหมดจากตาราง sponsors
+ * ดึงรายการร้านค้าหรือสปอนเซอร์ที่ยังมีคำขออนุมัติ (status = 'approved') ใน merchant_requests
  */
 async function fetchSponsors() {
   if (!supabaseClient) return [];
+
+  const approvedUserIds = await getApprovedMerchantUserIds();
+  if (approvedUserIds.size === 0) return [];
+
   const { data, error } = await supabaseClient
     .from('sponsors')
     .select('*')
     .eq('status', 'active');
-  
+
   if (error) {
     console.error('Error fetching sponsors:', error);
     return [];
   }
-  return data;
+
+  return (data || []).filter((sponsor) => {
+    const ownerKey = sponsor.user_id || sponsor.owner_id || sponsor.merchant_id || sponsor.id;
+    return ownerKey && approvedUserIds.has(String(ownerKey));
+  });
 }
 
 /**
@@ -46,9 +75,8 @@ async function createCampaign(campaignData) {
   }
 
   try {
-    // 1. ลองเช็ก User จาก Supabase Auth
     const { data: { user }, error: authError } = await supabaseClient.auth.getUser();
-    
+
     if (authError || !user) {
       console.error('Auth Error:', authError);
       alert('ไม่พบ Session ผู้ใช้ กรุณาล็อกอินใหม่อีกครั้ง');
@@ -58,7 +86,6 @@ async function createCampaign(campaignData) {
     const sponsorId = user.id;
     console.log('พบ Sponsor ID:', sponsorId);
 
-    // 2. บันทึกข้อมูล
     const { data, error } = await supabaseClient
       .from('campaigns')
       .insert([{
@@ -70,7 +97,7 @@ async function createCampaign(campaignData) {
       }]);
 
     if (error) throw error;
-    
+
     alert('สร้างแคมเปญและบันทึก sponsor_id สำเร็จ!');
     return { success: true, message: 'สร้างแคมเปญสำเร็จ!' };
   } catch (err) {

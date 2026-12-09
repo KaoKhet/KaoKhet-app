@@ -31,6 +31,77 @@ function getCurrentPositionPromise(options = {}) {
     });
 }
 
+function extractCampaignOwnerId(camp) {
+    if (!camp || typeof camp !== 'object') return null;
+    return camp.sponsor_id || camp.merchant_id || camp.user_id || camp.owner_id || camp.created_by || null;
+}
+
+async function fetchApprovedMerchantSet(client) {
+    const approvedIds = new Set();
+    if (!client) return approvedIds;
+
+    try {
+        const { data: reqRows, error: reqErr } = await client
+            .from('merchant_requests')
+            .select('user_id, status')
+            .eq('status', 'approved');
+
+        if (!reqErr && Array.isArray(reqRows)) {
+            reqRows.forEach((row) => {
+                if (row?.user_id) approvedIds.add(String(row.user_id));
+            });
+        }
+    } catch (err) {
+        console.warn('Error checking merchant_requests:', err);
+    }
+
+    return approvedIds;
+}
+
+async function fetchActiveSponsorIdSet(client) {
+    const sponsorIds = new Set();
+    if (!client) return sponsorIds;
+
+    try {
+        const { data: sponsorRows, error: spErr } = await client
+            .from('sponsors')
+            .select('*');
+
+        if (!spErr && Array.isArray(sponsorRows)) {
+            sponsorRows.forEach((row) => {
+                const statusVal = String(row?.status || 'active').toLowerCase();
+                const isActiveVal = row?.is_active !== false;
+                if (!isActiveVal || ['revoked', 'suspended', 'inactive', 'deleted'].includes(statusVal)) {
+                    return;
+                }
+                const keys = [row.id, row.user_id, row.owner_id, row.merchant_id].filter(Boolean);
+                keys.forEach((k) => sponsorIds.add(String(k)));
+            });
+        }
+    } catch (err) {
+        console.warn('Error checking sponsors:', err);
+    }
+
+    return sponsorIds;
+}
+
+async function isCampaignMerchantApproved(client, camp) {
+    const ownerId = extractCampaignOwnerId(camp);
+    if (!ownerId) return false;
+
+    const approvedSet = await fetchApprovedMerchantSet(client);
+    if (!approvedSet.has(String(ownerId))) {
+        return false;
+    }
+
+    const activeSponsorSet = await fetchActiveSponsorIdSet(client);
+    if (activeSponsorSet.size > 0 && !activeSponsorSet.has(String(ownerId))) {
+        return false;
+    }
+
+    return true;
+}
+
 async function handleManualNodeCheckIn(campaignId) {
     if (!campaignId) return;
 
@@ -55,7 +126,7 @@ async function handleManualNodeCheckIn(campaignId) {
 
         const { data: camp, error } = await client
             .from('campaigns')
-            .select('id, title, lat, lng, node_radius, campaign_type, is_secret_node, is_raid_boss, is_active, checked_in_at')
+            .select('*')
             .eq('id', campaignId)
             .single();
 
@@ -65,6 +136,15 @@ async function handleManualNodeCheckIn(campaignId) {
 
         if (camp.is_active === false) {
             if (typeof showToast === 'function') showToast('⚠️ แคมเปญนี้ปิดรับกิจกรรมแล้วครับ');
+            return;
+        }
+
+        const isMerchantValid = await isCampaignMerchantApproved(client, camp);
+        if (!isMerchantValid) {
+            if (typeof showToast === 'function') showToast('⚠️ ผู้ประกอบการของจุดนี้ถูกยกเลิกสิทธิ์หรือถูกลบแล้วครับ');
+            if (typeof loadSponsorNodesOnMap === 'function') {
+                await loadSponsorNodesOnMap(currentSponsorFilterType || 'all');
+            }
             return;
         }
 
@@ -193,13 +273,39 @@ async function subscribeSponsorNodesRealtime(filterType = 'all') {
     const channelName = `sponsor-nodes-realtime-${uid || 'guest'}-${currentSponsorFilterType}`;
     const channel = client.channel(channelName);
 
-    // รับอัปเดตสดจากตาราง campaigns (ความคืบหน้ารวม, สถานะบอสแตก, checked_in_at, defeated_at)
+    // รับอัปเดตสดจากตาราง campaigns
     channel.on(
         'postgres_changes',
         {
             event: '*',
             schema: 'public',
             table: 'campaigns'
+        },
+        () => {
+            scheduleSponsorNodesRealtimeReload(currentSponsorFilterType);
+        }
+    );
+
+    // รับอัปเดตสดเมื่อแอดมินอนุมัติ ยกเลิก หรือลบคำขอผู้ประกอบการ
+    channel.on(
+        'postgres_changes',
+        {
+            event: '*',
+            schema: 'public',
+            table: 'merchant_requests'
+        },
+        () => {
+            scheduleSponsorNodesRealtimeReload(currentSponsorFilterType);
+        }
+    );
+
+    // รับอัปเดตสดเมื่อแถวในตาราง sponsors เปลี่ยนแปลงหรือถูกลบ
+    channel.on(
+        'postgres_changes',
+        {
+            event: '*',
+            schema: 'public',
+            table: 'sponsors'
         },
         () => {
             scheduleSponsorNodesRealtimeReload(currentSponsorFilterType);
@@ -320,12 +426,22 @@ async function loadSponsorNodesOnMap(filterType = 'all', options = {}) {
     }
     const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || null;
 
-    const { data: campaigns, error } = await client
-        .from('campaigns')
-        .select('*')
-        .eq('is_active', true);
+    const [approvedMerchantIds, activeSponsorIds, campaignsResult] = await Promise.all([
+        fetchApprovedMerchantSet(client),
+        fetchActiveSponsorIdSet(client),
+        client.from('campaigns').select('*').eq('is_active', true)
+    ]);
 
+    const { data: campaigns, error } = campaignsResult;
     if (error || !Array.isArray(campaigns)) return;
+
+    const visibleCampaigns = campaigns.filter((camp) => {
+        const ownerId = extractCampaignOwnerId(camp);
+        if (!ownerId) return false;
+        if (!approvedMerchantIds.has(String(ownerId))) return false;
+        if (activeSponsorIds.size > 0 && !activeSponsorIds.has(String(ownerId))) return false;
+        return true;
+    });
 
     const escapeAttr = (val) =>
         String(val ?? '')
@@ -402,7 +518,7 @@ async function loadSponsorNodesOnMap(filterType = 'all', options = {}) {
 
     let markerToReopen = null;
 
-    for (const camp of campaigns) {
+    for (const camp of visibleCampaigns) {
         const latNum = Number(camp.lat);
         const lngNum = Number(camp.lng);
         if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) continue;
@@ -451,12 +567,10 @@ async function loadSponsorNodesOnMap(filterType = 'all', options = {}) {
             const claimHours = Number(camp.claim_window_hours || 24);
             const pointsCost = Number(camp.points_cost ?? 0);
 
-            // แถบเป้าหมายชุมชน (รวมทุกคน)
             const targetText = formatKm(bossState.target);
             const currentText = formatKm(bossState.current);
             const pctNum = Math.max(0, Math.min(100, Number(bossState.pct || 0)));
 
-            // แถบความก้าวหน้าเฉพาะบุคคล (ดึงจาก journeys หลัง checked_in_at)
             const personalDistKm = getPersonalDistanceKmAfterCheckIn(camp);
             const personalText = formatKm(personalDistKm);
             const minKmText = formatKm(minKm);

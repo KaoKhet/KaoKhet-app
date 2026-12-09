@@ -92,7 +92,6 @@
             window.location.href = 'index.html?tab=sponsor';
         }
 
-        // ป๊อปอัปแจ้งเตือนแบบมาตรฐานแอป (แทน alert)
         function showAppAlert(message, { title = 'แจ้งเตือน', icon = 'ℹ️', confirmText = 'ตกลง', onClose = null } = {}) {
             return new Promise((resolve) => {
                 const backdrop = document.getElementById('app-dialog-backdrop');
@@ -127,7 +126,6 @@
             });
         }
 
-        // ป๊อปอัปยืนยันแบบมาตรฐานแอป (แทน confirm)
         function showAppConfirm(message, {
             title = 'ยืนยันการทำรายการ',
             icon = '🎁',
@@ -190,30 +188,17 @@
             }
         }
 
-        // ตรวจสอบว่าผู้ประกอบการของร้านนี้ยังมีสิทธิ์ใช้งานอยู่หรือไม่
-        async function verifyMerchantPermission(store) {
+        // ยึดสถานะอนุมัติจาก merchant_requests (status = 'approved') เป็นหลัก และตรวจคู่กับ sponsors
+        async function verifyMerchantPermission(store, storeId) {
             if (!store) return false;
 
             if (store.is_active === false || store.status === 'revoked' || store.status === 'suspended') {
                 return false;
             }
 
-            const merchantUserId = store.owner_id || store.user_id || store.merchant_id || null;
+            const merchantUserId = store.owner_id || store.user_id || store.merchant_id || storeId || null;
             if (!merchantUserId) {
-                return true;
-            }
-
-            const { data: ownerProfile, error: profileErr } = await supabaseClient
-                .from('profiles')
-                .select('role')
-                .eq('id', merchantUserId)
-                .maybeSingle();
-
-            if (!profileErr && ownerProfile) {
-                const role = String(ownerProfile.role || '').toLowerCase();
-                if (role !== 'merchant' && role !== 'sponsor' && role !== 'admin') {
-                    return false;
-                }
+                return false;
             }
 
             const { data: latestReq, error: reqErr } = await supabaseClient
@@ -224,7 +209,17 @@
                 .limit(1)
                 .maybeSingle();
 
-            if (!reqErr && latestReq && String(latestReq.status || '').toLowerCase() === 'revoked') {
+            if (reqErr || !latestReq || String(latestReq.status || '').toLowerCase() !== 'approved') {
+                return false;
+            }
+
+            const { data: sponsorRow, error: sponsorErr } = await supabaseClient
+                .from('sponsors')
+                .select('id, status')
+                .eq('id', merchantUserId)
+                .maybeSingle();
+
+            if (sponsorErr || !sponsorRow || String(sponsorRow.status || 'active').toLowerCase() === 'revoked') {
                 return false;
             }
 
@@ -234,7 +229,7 @@
         function renderRevokedStoreState(storeName = 'ร้านค้านี้') {
             isStoreAccessRevoked = true;
             document.getElementById('profile-store-name').innerText = storeName;
-            document.getElementById('profile-store-desc').innerText = 'ผู้ประกอบการของร้านนี้ถูกยกเลิกสิทธิ์การใช้งานแล้ว';
+            document.getElementById('profile-store-desc').innerText = 'ผู้ประกอบการของร้านนี้ถูกยกเลิกสิทธิ์หรือถูกลบออกจากระบบแล้ว';
             document.getElementById('campaign-count-badge').innerText = '0 รายการ';
 
             const navBtn = document.getElementById('btn-navigate');
@@ -246,24 +241,14 @@
             document.getElementById('store-campaigns-list').innerHTML = `
                 <div class="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center">
                     <div class="text-2xl mb-2">🚫</div>
-                    <h3 class="text-base font-bold text-rose-900">ร้านค้าถูกยกเลิกสิทธิ์ผู้ประกอบการ</h3>
-                    <p class="text-xs text-rose-700 mt-1">ไม่สามารถเข้าถึงแคมเปญหรือรับสิทธิ์จากร้านนี้ได้อีกต่อไป</p>
+                    <h3 class="text-base font-bold text-rose-900">ไม่มีข้อมูลผู้ประกอบการที่ใช้งานอยู่</h3>
+                    <p class="text-xs text-rose-700 mt-1">รายการผู้ประกอบการถูกลบหรือยกเลิกสิทธิ์แล้ว จึงไม่แสดงโปรไฟล์และแคมเปญ</p>
                     <button onclick="goBackToSponsorList()"
                         class="mt-4 inline-flex items-center gap-1.5 bg-rose-600 text-white px-4 py-2 rounded-xl text-xs font-semibold hover:bg-rose-700 transition">
                         <span>← กลับไปหน้ารายชื่อร้านค้า</span>
                     </button>
                 </div>
             `;
-
-            showAppAlert(
-                'สิทธิ์ของผู้ประกอบการร้านนี้ถูกยกเลิกแล้ว ระบบจะนำคุณกลับไปยังหน้ารายชื่อร้านค้า',
-                {
-                    title: 'สิทธิ์ผู้ประกอบการถูกยกเลิก',
-                    icon: '🚫',
-                    confirmText: 'กลับหน้าร้านค้า',
-                    onClose: goBackToSponsorList
-                }
-            );
         }
 
         async function claimCampaignReward(campaignId, pointsCost, campaignTitle) {
@@ -275,7 +260,8 @@
                 return;
             }
 
-            const allowed = await verifyMerchantPermission(currentStoreData);
+            const storeId = currentStoreData?.id || new URLSearchParams(window.location.search).get('id');
+            const allowed = await verifyMerchantPermission(currentStoreData, storeId);
             if (!allowed) {
                 renderRevokedStoreState(currentStoreData?.store_name);
                 return;
@@ -414,11 +400,7 @@
             const storeId = urlParams.get('id');
 
             if (!storeId) {
-                await showAppAlert('ไม่พบรหัสร้านค้า', {
-                    title: 'ไม่พบข้อมูล',
-                    icon: '⚠️',
-                    onClose: goBackToSponsorList
-                });
+                renderRevokedStoreState('ไม่พบรหัสร้านค้า');
                 return;
             }
 
@@ -427,17 +409,16 @@
                     .from('store_profiles')
                     .select('*')
                     .eq('id', storeId)
-                    .single();
+                    .maybeSingle();
 
                 if (storeError || !store) {
-                    console.error('Error fetching store:', storeError);
-                    document.getElementById('profile-store-name').innerText = 'ไม่พบข้อมูลร้านค้า';
+                    renderRevokedStoreState('ไม่พบข้อมูลร้านค้า');
                     return;
                 }
 
                 currentStoreData = store;
 
-                const hasPermission = await verifyMerchantPermission(store);
+                const hasPermission = await verifyMerchantPermission(store, storeId);
                 if (!hasPermission) {
                     renderRevokedStoreState(store.store_name);
                     return;
@@ -624,10 +605,7 @@
 
             } catch (err) {
                 console.error('เกิดข้อผิดพลาดในการโหลดโปรไฟล์:', err);
-                await showAppAlert('เกิดข้อผิดพลาดในการโหลดข้อมูลร้านค้า', {
-                    title: 'แจ้งเตือน',
-                    icon: '⚠️'
-                });
+                renderRevokedStoreState('ไม่พบข้อมูลร้านค้า');
             }
         }
 

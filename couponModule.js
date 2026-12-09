@@ -439,7 +439,7 @@ async function loadMyCoupons(targetUserId = null) {
 
     const { data: userCoupons, error: ucError } = await client
       .from('user_coupons')
-      .select('id, coupon_code, is_redeemed, created_at, redeemed_at, campaign_id, transfer_count, transferred_from')
+      .select('id, coupon_code, is_redeemed, status, refunded_at, created_at, redeemed_at, campaign_id, transfer_count, transferred_from')
       .eq('user_id', activeUserId)
       .order('created_at', { ascending: false });
 
@@ -483,15 +483,22 @@ async function loadMyCoupons(targetUserId = null) {
         ? new Date(uc.redeemed_at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
         : '';
 
+      const refundedDate = uc.refunded_at
+        ? new Date(uc.refunded_at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
+        : '';
+
       const fallbackSuffix = String(uc.id || '').substring(0, 6).toUpperCase() || 'COUPON';
       const couponCode = uc.coupon_code || ('KAOKHET-' + fallbackSuffix);
+      const isRefunded = uc.status === 'refunded' || Boolean(uc.refunded_at);
       const isRedeemed = uc.is_redeemed === true;
-      const isTransferredCoupon = Number(uc.transfer_count || 0) >= 1 || Boolean(uc.transferred_from);
-      const cardClass = isRedeemed ? 'coupon-card redeemed' : 'coupon-card';
+      const isLockedCoupon = isRedeemed || isRefunded;
+      const cardClass = isLockedCoupon ? 'coupon-card redeemed' : 'coupon-card';
 
-      const statusText = isRedeemed
-        ? `ดำเนินการ/ใช้งานแล้ว${redeemedDate ? ` (${escapeCouponHtml(redeemedDate)})` : ''}`
-        : (isOnline ? 'พร้อมกรอกปลายทางรับรางวัลออนไลน์' : 'พร้อมใช้งานที่หน้าร้าน');
+      const statusText = isRefunded
+        ? `คืนพอยต์แล้ว (แคมเปญถูกยกเลิก)${refundedDate ? ` (${escapeCouponHtml(refundedDate)})` : ''}`
+        : (isRedeemed
+          ? `ดำเนินการ/ใช้งานแล้ว${redeemedDate ? ` (${escapeCouponHtml(redeemedDate)})` : ''}`
+          : (isOnline ? 'พร้อมกรอกปลายทางรับรางวัลออนไลน์' : 'พร้อมใช้งานที่หน้าร้าน'));
 
       const detailsHtml = encodeURIComponent(
         `<div><strong>ประเภท:</strong> ${isOnline ? '🌐 รางวัลออนไลน์' : '🏪 คูปองหน้าร้าน'}</div>` +
@@ -510,13 +517,13 @@ async function loadMyCoupons(targetUserId = null) {
              data-coupon-details="${detailsHtml}"
              data-is-online="${isOnline ? 'true' : 'false'}"
              data-reward-type="${escapeCouponHtml(rewardSubType)}"
-             data-is-redeemed="${isRedeemed ? 'true' : 'false'}">
+             data-is-redeemed="${isLockedCoupon ? 'true' : 'false'}">
           <div class="coupon-notch-top"></div>
           <div class="coupon-notch-bottom"></div>
 
           <div class="coupon-left">
-            <div class="vip-badge">${isRedeemed ? 'USED' : (isOnline ? 'ONLINE' : 'VIP')}</div>
-            <div class="coupon-icon">${isRedeemed ? '✅' : (isOnline ? '🌐' : '🎟️')}</div>
+            <div class="vip-badge">${isRefunded ? 'REFUND' : (isRedeemed ? 'USED' : (isOnline ? 'ONLINE' : 'VIP'))}</div>
+            <div class="coupon-icon">${isRefunded ? '↩️' : (isRedeemed ? '✅' : (isOnline ? '🌐' : '🎟️'))}</div>
           </div>
 
           <div class="coupon-divider"></div>
@@ -527,7 +534,7 @@ async function loadMyCoupons(targetUserId = null) {
             <div class="coupon-reward">สิทธิ์: ${escapeCouponHtml(reward)}</div>
             <div class="coupon-meta">รับเมื่อ: ${escapeCouponHtml(claimedDate)}</div>
 
-            ${!isRedeemed && !isOnline && !isTransferredCoupon ? `
+            ${!isLockedCoupon && !isOnline && !(Number(uc.transfer_count || 0) >= 1 || Boolean(uc.transferred_from)) ? `
               <div class="coupon-actions" style="margin-top:6px;">
                 <button type="button"
                   onclick="event.stopPropagation(); openTransferCouponModal('${escapeCouponHtml(uc.id)}', '${escapeCouponHtml(title)}')"
@@ -535,18 +542,25 @@ async function loadMyCoupons(targetUserId = null) {
                   🎁 ส่งให้เพื่อน
                 </button>
               </div>
-            ` : (!isRedeemed && !isOnline && isTransferredCoupon ? `
+            ` : (!isLockedCoupon && !isOnline && (Number(uc.transfer_count || 0) >= 1 || Boolean(uc.transferred_from)) ? `
               <div style="font-size:10.5px; color:#9ca3af; margin-top:4px;">🔒 คูปองของขวัญ (โอนต่อไม่ได้)</div>
             ` : '')}
 
-            ${isRedeemed ? `
+            ${isRefunded ? `
+              <div class="coupon-actions">
+                <span style="font-size:11px; font-weight:700; color:#fca5a5; flex:1;">↩️ คืนพอยต์แล้ว (แคมเปญยกเลิก)</span>
+                <button type="button" onclick="event.stopPropagation(); deleteUserCoupon('${escapeCouponHtml(uc.id)}')" class="delete-coupon-btn" title="ลบคูปอง">
+                  ลบ
+                </button>
+              </div>
+            ` : (isRedeemed ? `
               <div class="coupon-actions">
                 <span style="font-size:11px; font-weight:700; color:#d1d5db; flex:1;">✨ ดำเนินการ/ใช้งานแล้ว</span>
                 <button type="button" onclick="event.stopPropagation(); deleteUserCoupon('${escapeCouponHtml(uc.id)}')" class="delete-coupon-btn" title="ลบคูปอง">
                   ลบ
                 </button>
               </div>
-            ` : ''}
+            ` : '')}
           </div>
         </div>
       `;

@@ -171,7 +171,11 @@ function subscribeNotificationsRealtime(userId) {
                     filter: `user_id=eq.${userId}`
                 },
                 async () => {
-                    await updateNotificationBadge();
+                    await Promise.all([
+                        updateNotificationBadge(),
+                        refreshUserPointsUI(),
+                        typeof loadMyCoupons === 'function' ? loadMyCoupons(userId) : Promise.resolve()
+                    ]);
                     const modal = document.getElementById('notifications-modal');
                     if (modal && modal.style.display !== 'none') {
                         await loadUserNotifications();
@@ -229,12 +233,20 @@ async function refreshUserPointsUI() {
 
         if (error) throw error;
 
-        const latestPoints = profileData?.points || 0;
-        const pointsDisplay = document.getElementById('user-points-val');
-        if (pointsDisplay) pointsDisplay.innerText = `${latestPoints} Points`;
+        const latestPoints = Number(profileData?.points) || 0;
+        if (typeof currentProfile === 'object' && currentProfile) {
+            currentProfile.points = latestPoints;
+        }
 
-        const sponsorPointsDisplay = document.getElementById('sponsor-user-points');
-        if (sponsorPointsDisplay) sponsorPointsDisplay.innerText = `${latestPoints} Points`;
+        if (typeof updateProfileUI === 'function') {
+            updateProfileUI();
+        } else {
+            const pointsDisplay = document.getElementById('user-points-val');
+            if (pointsDisplay) pointsDisplay.innerText = `${latestPoints} Points`;
+
+            const sponsorPointsDisplay = document.getElementById('sponsor-user-points');
+            if (sponsorPointsDisplay) sponsorPointsDisplay.innerText = `${latestPoints} Points`;
+        }
     } catch (err) {
         console.error('Error refreshing user points UI:', err);
     }

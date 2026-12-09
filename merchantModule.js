@@ -724,35 +724,41 @@ async function handleSaveCampaign(event) {
 }
 
 async function confirmDeleteCampaign(campaignId) {
-    if (!confirm('🗑️ คุณแน่ใจหรือไม่ว่าต้องการลบแคมเปญนี้? ระบบจะคืนพอยต์และแจ้งเตือนผู้ใช้ที่รับสิทธิ์ไปแล้วโดยอัตโนมัติ การกระทำนี้ไม่สามารถย้อนกลับได้')) {
+    if (!confirm('🗑️ คุณแน่ใจหรือไม่ว่าต้องการยกเลิกแคมเปญนี้? ระบบจะคืนพอยต์และแจ้งเตือนผู้ใช้ที่รับสิทธิ์ไปแล้วโดยอัตโนมัติ')) {
         return;
     }
 
     const userId = await resolveMerchantUserId();
     if (!userId) {
-        notifyMerchant('⚠️ กรุณาล็อกอินก่อนลบแคมเปญ');
+        notifyMerchant('⚠️ กรุณาล็อกอินก่อนยกเลิกแคมเปญ');
         return;
     }
 
     try {
-        notifyMerchant('⏳ กำลังลบแคมเปญและดำเนินการคืนพอยต์...');
+        notifyMerchant('⏳ กำลังยกเลิกแคมเปญและคืนพอยต์ให้ผู้ใช้งาน...');
 
-        const { error } = await supabaseClient
-            .from('campaigns')
-            .delete()
-            .eq('id', campaignId)
-            .eq('created_by', userId);
+        const { data, error } = await supabaseClient.rpc('cancel_campaign_and_refund', {
+            p_campaign_id: campaignId,
+            p_reason: 'ผู้ประกอบการยกเลิกแคมเปญ'
+        });
 
         if (error) throw error;
 
-        notifyMerchant('🗑️ ลบแคมเปญและคืนพอยต์ให้ผู้ใช้งานเรียบร้อยแล้ว');
+        const refundedCoupons = Number(data?.refunded_coupons ?? 0);
+        const totalPoints = Number(data?.total_points_refunded ?? 0);
+
+        notifyMerchant(
+            `✅ ยกเลิกแคมเปญสำเร็จ คืนคูปอง ${refundedCoupons} ใบ รวม ${totalPoints.toLocaleString()} Points`
+        );
 
         await loadMerchantCampaigns();
         if (typeof loadShopDataToUI === 'function') await loadShopDataToUI('all');
         if (typeof loadSponsorNodesOnMap === 'function') await loadSponsorNodesOnMap();
+        if (typeof loadMyCoupons === 'function') await loadMyCoupons(userId);
+        if (typeof refreshUserPointsUI === 'function') await refreshUserPointsUI();
     } catch (err) {
-        console.error('Error deleting campaign:', err);
-        notifyMerchant('❌ ไม่สามารถลบแคมเปญได้: ' + (err.message || 'เกิดข้อผิดพลาด'));
+        console.error('Error cancelling campaign:', err);
+        notifyMerchant('❌ ไม่สามารถยกเลิกแคมเปญได้: ' + (err.message || 'เกิดข้อผิดพลาด'));
     }
 }
 
@@ -952,7 +958,7 @@ async function fetchMerchantCouponHistory() {
 
         const { data: filteredCoupons, error: ucError } = await supabaseClient
             .from('user_coupons')
-            .select('id, coupon_code, is_redeemed, created_at, redeemed_at, campaign_id')
+            .select('id, coupon_code, is_redeemed, status, refunded_at, created_at, redeemed_at, campaign_id')
             .in('campaign_id', myCampaignIds)
             .order('created_at', { ascending: false });
 
@@ -964,13 +970,19 @@ async function fetchMerchantCouponHistory() {
         }
 
         tbody.innerHTML = filteredCoupons.map((item) => {
+            const isRefunded = item.status === 'refunded' || Boolean(item.refunded_at);
             const isUsed = item.is_redeemed === true;
-            const statusBadge = isUsed
-                ? `<span style="padding:3px 8px; background:#dcfce7; color:#15803d; border-radius:12px; font-size:11px; font-weight:600;">ใช้งานแล้ว</span>`
-                : `<span style="padding:3px 8px; background:#fef3c7; color:#b45309; border-radius:12px; font-size:11px; font-weight:600;">รอใช้งาน</span>`;
+
+            const statusBadge = isRefunded
+                ? `<span style="padding:3px 8px; background:#fee2e2; color:#b91c1c; border-radius:12px; font-size:11px; font-weight:600;">คืนพอยต์แล้ว</span>`
+                : isUsed
+                    ? `<span style="padding:3px 8px; background:#dcfce7; color:#15803d; border-radius:12px; font-size:11px; font-weight:600;">ใช้งานแล้ว</span>`
+                    : `<span style="padding:3px 8px; background:#fef3c7; color:#b45309; border-radius:12px; font-size:11px; font-weight:600;">รอใช้งาน</span>`;
 
             const campaignTitle = campaignMap.get(item.campaign_id)?.title || 'แคมเปญของฉัน';
-            const targetTime = isUsed && item.redeemed_at ? item.redeemed_at : item.created_at;
+            const targetTime = isRefunded && item.refunded_at
+                ? item.refunded_at
+                : (isUsed && item.redeemed_at ? item.redeemed_at : item.created_at);
             const formatDate = targetTime
                 ? new Date(targetTime).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
                 : '-';

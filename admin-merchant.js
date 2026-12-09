@@ -85,7 +85,7 @@ async function verifyAdminAccess() {
             .eq('id', user.id)
             .maybeSingle();
 
-        if (!profErr && profile && ['admin', 'super_admin'].includes(profile.role)) {
+        if (!profErr && profile && ['admin', 'super_admin'].includes(String(profile.role || '').toLowerCase())) {
             allowedByRole = true;
         }
     } catch (err) {
@@ -152,7 +152,7 @@ function switchMainSection(sectionName) {
 }
 
 /* =========================================================
- * Helper อัปเดต role ของผู้ใช้ในตาราง profiles
+ * Helper อัปเดต role และลบข้อมูลผู้ประกอบการในตารางที่เกี่ยวข้อง
  * ========================================================= */
 async function setProfileRole(userId, nextRole) {
     if (!ensureAdminOrBlock()) {
@@ -161,6 +161,22 @@ async function setProfileRole(userId, nextRole) {
 
     if (!adminSupabase || !userId) {
         return { ok: true, skipped: true };
+    }
+
+    const { data: existingProf, error: readErr } = await adminSupabase
+        .from('profiles')
+        .select('id, role')
+        .eq('id', userId)
+        .maybeSingle();
+
+    if (readErr) {
+        return { ok: false, reason: 'error', message: readErr.message };
+    }
+
+    const currentRole = String(existingProf?.role || '').trim().toLowerCase();
+    // คงสิทธิ์ admin / super_admin ไว้ ไม่ให้การจัดการผู้ประกอบการเขียนทับสิทธิ์แอดมิน
+    if (['admin', 'super_admin'].includes(currentRole) && nextRole !== 'admin') {
+        return { ok: true, preservedAdmin: true, data: [existingProf] };
     }
 
     const { data: updatedProf, error: profErr } = await adminSupabase
@@ -182,6 +198,40 @@ async function setProfileRole(userId, nextRole) {
     }
 
     return { ok: true, data: updatedProf };
+}
+
+async function cleanupMerchantStoreRecords(userId) {
+    if (!adminSupabase || !userId) return { warnings: [] };
+
+    const warnings = [];
+
+    try {
+        const { error: spErr1 } = await adminSupabase
+            .from('store_profiles')
+            .delete()
+            .eq('merchant_id', userId);
+        if (spErr1) warnings.push(`store_profiles(merchant_id): ${spErr1.message}`);
+
+        const { error: spErr2 } = await adminSupabase
+            .from('store_profiles')
+            .delete()
+            .eq('id', userId);
+        if (spErr2) warnings.push(`store_profiles(id): ${spErr2.message}`);
+    } catch (err) {
+        warnings.push(`store_profiles: ${err.message || err}`);
+    }
+
+    try {
+        const { error: sErr } = await adminSupabase
+            .from('sponsors')
+            .delete()
+            .eq('id', userId);
+        if (sErr) warnings.push(`sponsors(id): ${sErr.message}`);
+    } catch (err) {
+        warnings.push(`sponsors: ${err.message || err}`);
+    }
+
+    return { warnings };
 }
 
 /* =========================================================
@@ -317,7 +367,7 @@ async function approveMerchantRequest(requestId, userId) {
 async function cancelMerchantRequest(requestId, userId = '') {
     if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
-    if (!confirm('ยืนยันยกเลิกคำขอนี้ใช่หรือไม่?')) return;
+    if (!confirm('ยืนยันยกเลิกคำขอและล้างข้อมูลร้านค้า/สปอนเซอร์ของผู้ใช้นี้ใช่หรือไม่?')) return;
 
     const { data: updatedRows, error } = await adminSupabase
         .from('merchant_requests')
@@ -341,6 +391,10 @@ async function cancelMerchantRequest(requestId, userId = '') {
         if (!profResult.ok) {
             console.warn('Reset profile role warning on cancel:', profResult.message);
         }
+        const { warnings } = await cleanupMerchantStoreRecords(resolvedUserId);
+        if (warnings.length > 0) {
+            console.warn('Cleanup warnings on cancel:', warnings);
+        }
     }
 
     await loadMerchantRequests();
@@ -349,7 +403,7 @@ async function cancelMerchantRequest(requestId, userId = '') {
 async function deleteMerchantRequest(requestId, userId = '') {
     if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
-    if (!confirm('ยืนยันลบรายการคำขอนี้ออกจากตารางใช่หรือไม่?')) return;
+    if (!confirm('ยืนยันลบรายการคำขอและข้อมูลร้านค้า/สปอนเซอร์ที่เกี่ยวข้องออกจากระบบใช่หรือไม่?')) return;
 
     const targetRow = allMerchantRequests.find((r) => String(r.id) === String(requestId));
     const resolvedUserId = userId || targetRow?.user_id || '';
@@ -375,6 +429,10 @@ async function deleteMerchantRequest(requestId, userId = '') {
         if (!profResult.ok) {
             alert('ลบคำขอแล้ว แต่คืนค่า role ใน profiles ไม่สำเร็จ: ' + profResult.message);
         }
+        const { warnings } = await cleanupMerchantStoreRecords(resolvedUserId);
+        if (warnings.length > 0) {
+            alert('ลบคำขอแล้ว แต่ล้างข้อมูลบางตารางไม่ครบ: ' + warnings.join(', '));
+        }
     }
 
     await loadMerchantRequests();
@@ -383,7 +441,7 @@ async function deleteMerchantRequest(requestId, userId = '') {
 async function revokeMerchantPermission(requestId, userId) {
     if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
-    if (!confirm('ยืนยันถอนสิทธิ์ผู้ประกอบการและลบรายการคำขอนี้ออกใช่หรือไม่?')) return;
+    if (!confirm('ยืนยันถอนสิทธิ์ผู้ประกอบการ ลบคำขอ และล้างข้อมูลร้านค้า/สปอนเซอร์ออกทั้งหมดใช่หรือไม่?')) return;
 
     const targetRow = allMerchantRequests.find((r) => String(r.id) === String(requestId));
     const resolvedUserId = userId || targetRow?.user_id || '';
@@ -410,6 +468,10 @@ async function revokeMerchantPermission(requestId, userId) {
             alert('ลบคำขอแล้ว แต่คืนค่า role ใน profiles ไม่สำเร็จ: ' + profResult.message);
             await loadMerchantRequests();
             return;
+        }
+        const { warnings } = await cleanupMerchantStoreRecords(resolvedUserId);
+        if (warnings.length > 0) {
+            alert('ถอนสิทธิ์แล้ว แต่ล้างข้อมูลบางตารางไม่ครบ: ' + warnings.join(', '));
         }
     }
 

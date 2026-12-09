@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KaoKhet Admin Portal — ศูนย์รวมระบบจัดการ</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f3f4f6;
+            color: #111827;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* แถบเมนูด้านบนสำหรับสลับหน้าได้ทันที */
+        .topbar {
+            background: #111827;
+            color: #ffffff;
+            padding: 12px 24px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 800;
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        .nav-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .nav-btn {
+            background: rgba(255, 255, 255, 0.1);
+            color: #e5e7eb;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            padding: 8px 14px;
+            border-radius: 10px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            font-family: inherit;
+        }
+
+        .nav-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            color: #ffffff;
+        }
+
+        .nav-btn.active {
+            background: #16a34a;
+            border-color: #16a34a;
+            color: #ffffff;
+        }
+
+        /* หน้าเลือกเมนูหลัก (Portal Home) */
+        .portal-home {
+            max-width: 960px;
+            width: 100%;
+            margin: 48px auto;
+            padding: 0 20px;
+        }
+
+        .portal-header {
+            text-align: center;
+            margin-bottom: 36px;
+        }
+
+        .portal-header h1 {
+            margin: 0 0 8px;
+            font-size: 26px;
+            color: #111827;
+        }
+
+        .portal-header p {
+            margin: 0;
+            font-size: 14px;
+            color: #6b7280;
+        }
+
+        .cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 20px;
+        }
+
+        .menu-card {
+            background: #ffffff;
+            border-radius: 20px;
+            padding: 28px 24px;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+            cursor: pointer;
+        }
+
+        .menu-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 24px rgba(0, 0, 0, 0.08);
+            border-color: #16a34a;
+        }
+
+        .card-icon {
+            width: 52px;
+            height: 52px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 26px;
+            margin-bottom: 16px;
+        }
+
+        .icon-merchant {
+            background: #dcfce7;
+        }
+
+        .icon-appeal {
+            background: #fef3c7;
+        }
+
+        .menu-card h2 {
+            margin: 0 0 8px;
+            font-size: 19px;
+            color: #111827;
+        }
+
+        .menu-card p {
+            margin: 0 0 20px;
+            font-size: 13.5px;
+            color: #4b5563;
+            line-height: 1.6;
+        }
+
+        .card-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding-top: 14px;
+            border-top: 1px solid #f3f4f6;
+        }
+
+        .btn-open {
+            background: #15803d;
+            color: #ffffff;
+            border: none;
+            padding: 10px 18px;
+            border-radius: 10px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .btn-new-tab {
+            background: #f3f4f6;
+            color: #374151;
+            border: 1px solid #d1d5db;
+            padding: 9px 12px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 700;
+            text-decoration: none;
+        }
+
+        .btn-new-tab:hover {
+            background: #e5e7eb;
+        }
+
+        /* พื้นที่แสดงผลหน้าย่อยแบบฝังในหน้าเดียว */
+        .workspace {
+            display: none;
+            flex: 1;
+            width: 100%;
+        }
+
+        .workspace.active {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .workspace iframe {
+            width: 100%;
+            flex: 1;
+            min-height: calc(100vh - 58px);
+            border: none;
+            background: #f3f4f6;
+        }
+    </style>
+</head>
+
+<body>
+    <header class="topbar">
+        <div class="brand" onclick="openView('home')">
+            <span>🛡️ KaoKhet Admin Portal</span>
+        </div>
+        <nav class="nav-buttons">
+            <button id="nav-home" class="nav-btn active" type="button" onclick="openView('home')">
+                🏠 หน้าเลือกเมนู
+            </button>
+            <button id="nav-merchant" class="nav-btn" type="button" onclick="openView('merchant')">
+                🏪 ผู้ประกอบการ & รางวัลออนไลน์
+            </button>
+            <button id="nav-appeal" class="nav-btn" type="button" onclick="openView('appeal')">
+                ⚖️ ตรวจสอบคำอุทธรณ์ทริป
+            </button>
+        </nav>
+    </header>
+
+    <!-- หน้าแรกสำหรับเลือก 2 ระบบ -->
+    <main id="view-home" class="portal-home">
+        <div class="portal-header">
+            <h1>ศูนย์รวมระบบจัดการแอดมิน (KaoKhet)</h1>
+            <p>เลือกระบบที่ต้องการทำงาน หรือสลับหน้าได้ทันทีจากแถบเมนูด้านบน</p>
+        </div>
+
+        <div class="cards-grid">
+            <div class="menu-card" onclick="openView('merchant')">
+                <div>
+                    <div class="card-icon icon-merchant">🏪</div>
+                    <h2>จัดการผู้ประกอบการและรางวัลออนไลน์</h2>
+                    <p>
+                        อนุมัติคำขอสมัครร้านค้า (<code>merchant_requests</code>), สร้างแคมเปญของรางวัลออนไลน์
+                        (<code>campaigns</code>) และตรวจสอบ/ปิดรายการแลกรางวัล (<code>reward_claims</code>)
+                    </p>
+                </div>
+                <div class="card-footer">
+                    <button class="btn-open" type="button">เปิดใช้งานหน้านี้ →</button>
+                    <a class="btn-new-tab" href="admin-merchant.html" target="_blank"
+                        onclick="event.stopPropagation()">เปิดแท็บใหม่ ↗</a>
+                </div>
+            </div>
+
+            <div class="menu-card" onclick="openView('appeal')">
+                <div>
+                    <div class="card-icon icon-appeal">⚖️</div>
+                    <h2>ตรวจสอบคำอุทธรณ์ทริป (Journey Appeals)</h2>
+                    <p>
+                        พิจารณาคำอุทธรณ์ทริปของผู้ใช้งาน อนุมัติคืนสิทธิ์กิจกรรม/แต้ม/XP พร้อมคืนสถานะ
+                        <code>is_captured</code> และส่งข้อความแจ้งผลอัตโนมัติ
+                    </p>
+                </div>
+                <div class="card-footer">
+                    <button class="btn-open" type="button">เปิดใช้งานหน้านี้ →</button>
+                    <a class="btn-new-tab" href="journeyAppea.html" target="_blank"
+                        onclick="event.stopPropagation()">เปิดแท็บใหม่ ↗</a>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- พื้นที่แสดงหน้าย่อยผ่าน iframe เพื่อไม่ให้ตัวแปร JS ของ 2 ไฟล์ตีกัน -->
+    <section id="workspace" class="workspace">
+        <iframe id="page-frame" title="Admin Workspace"></iframe>
+    </section>
+
+    <script>
+        const ROUTES = {
+            merchant: 'admin-merchant.html',
+            appeal: 'journeyAppea.html',
+        };
+
+        function openView(target) {
+            const homeEl = document.getElementById('view-home');
+            const workspaceEl = document.getElementById('workspace');
+            const frameEl = document.getElementById('page-frame');
+
+            document.querySelectorAll('.nav-btn').forEach((btn) => btn.classList.remove('active'));
+
+            if (target === 'home') {
+                homeEl.style.display = 'block';
+                workspaceEl.classList.remove('active');
+                document.getElementById('nav-home').classList.add('active');
+                history.replaceState(null, '', '#home');
+                return;
+            }
+
+            const fileUrl = ROUTES[target];
+            if (!fileUrl) return;
+
+            homeEl.style.display = 'none';
+            workspaceEl.classList.add('active');
+            document.getElementById(`nav-${target}`).classList.add('active');
+
+            if (!frameEl.getAttribute('src') || frameEl.getAttribute('src') !== fileUrl) {
+                frameEl.setAttribute('src', fileUrl);
+            }
+            history.replaceState(null, '', `#${target}`);
+        }
+
+        // รองรับการเปิดตรงผ่าน URL hash เช่น admin-home.html#merchant หรือ #appeal
+        window.addEventListener('DOMContentLoaded', () => {
+            const hash = window.location.hash.replace('#', '');
+            if (ROUTES[hash]) {
+                openView(hash);
+            }
+        });
+    </script>
+</body>
+
+</html>
