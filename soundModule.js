@@ -9,7 +9,11 @@ let soundEnabled = true;
 const lastSoundTime = {
     tap: 0,
     slide: 0,
-    notify: 0
+    notify: 0,
+    success: 0,
+    warn: 0,
+    error: 0,
+    levelup: 0
 };
 
 function loadSoundPref() {
@@ -88,27 +92,62 @@ function playTone({ freqStart, freqEnd, duration = 0.08, type = 'sine', gainPeak
 function playUiSound(kind = 'tap') {
     if (!soundEnabled) return;
     const nowMs = Date.now();
+    const normalizedKind = kind === 'alert' ? 'warn' : kind;
 
-    if (kind === 'tap') {
+    if (normalizedKind === 'tap') {
         if (nowMs - lastSoundTime.tap < 60) return;
         lastSoundTime.tap = nowMs;
         playTone({ freqStart: 540, freqEnd: 680, duration: 0.055, type: 'sine', gainPeak: 0.07 });
         return;
     }
 
-    if (kind === 'slide') {
+    if (normalizedKind === 'slide') {
         if (nowMs - lastSoundTime.slide < 180) return;
         lastSoundTime.slide = nowMs;
         playTone({ freqStart: 320, freqEnd: 520, duration: 0.11, type: 'triangle', gainPeak: 0.065 });
         return;
     }
 
-    if (kind === 'notify') {
-        if (nowMs - lastSoundTime.notify < 300) return;
-        lastSoundTime.notify = nowMs;
-        playTone({ freqStart: 660, freqEnd: 880, duration: 0.09, type: 'sine', gainPeak: 0.08, delay: 0 });
-        playTone({ freqStart: 880, freqEnd: 1046, duration: 0.12, type: 'sine', gainPeak: 0.08, delay: 0.085 });
+    if (normalizedKind === 'success') {
+        if (nowMs - lastSoundTime.success < 260) return;
+        lastSoundTime.success = nowMs;
+        playTone({ freqStart: 587.33, freqEnd: 783.99, duration: 0.085, type: 'sine', gainPeak: 0.08, delay: 0 });
+        playTone({ freqStart: 783.99, freqEnd: 1046.5, duration: 0.13, type: 'sine', gainPeak: 0.085, delay: 0.08 });
+        return;
     }
+
+    if (normalizedKind === 'levelup') {
+        if (nowMs - lastSoundTime.levelup < 400) return;
+        lastSoundTime.levelup = nowMs;
+        playTone({ freqStart: 523.25, freqEnd: 659.25, duration: 0.09, type: 'triangle', gainPeak: 0.085, delay: 0 });
+        playTone({ freqStart: 659.25, freqEnd: 783.99, duration: 0.09, type: 'triangle', gainPeak: 0.085, delay: 0.085 });
+        playTone({ freqStart: 783.99, freqEnd: 1046.5, duration: 0.18, type: 'sine', gainPeak: 0.095, delay: 0.17 });
+        return;
+    }
+
+    if (normalizedKind === 'warn' || normalizedKind === 'error') {
+        const bucketKey = normalizedKind;
+        if (nowMs - lastSoundTime[bucketKey] < 320) return;
+        lastSoundTime[bucketKey] = nowMs;
+        const isErr = normalizedKind === 'error';
+        playTone({
+            freqStart: isErr ? 360 : 440,
+            freqEnd: isErr ? 220 : 330,
+            duration: 0.12,
+            type: 'sawtooth',
+            gainPeak: isErr ? 0.065 : 0.055,
+            delay: 0
+        });
+        if (isErr) {
+            playTone({ freqStart: 250, freqEnd: 180, duration: 0.14, type: 'sawtooth', gainPeak: 0.065, delay: 0.12 });
+        }
+        return;
+    }
+
+    if (nowMs - lastSoundTime.notify < 300) return;
+    lastSoundTime.notify = nowMs;
+    playTone({ freqStart: 660, freqEnd: 880, duration: 0.09, type: 'sine', gainPeak: 0.08, delay: 0 });
+    playTone({ freqStart: 880, freqEnd: 1046, duration: 0.12, type: 'sine', gainPeak: 0.08, delay: 0.085 });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -133,6 +172,9 @@ document.addEventListener('pointerdown', (e) => {
 
 if (typeof window !== 'undefined') {
     window.playUiSound = playUiSound;
+    window.playSound = playUiSound;
     window.toggleSoundEnabled = toggleSoundEnabled;
     window.setSoundEnabled = setSoundEnabled;
+    window.loadSoundPref = loadSoundPref;
+    window.unlockAudioContext = unlockAudioContext;
 }

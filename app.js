@@ -7,9 +7,11 @@ const SUPABASE_ANON_KEY = 'sb_publishable_y7mJl9_LvLkKPOrInpoucg_BN7xR3UI';
 let supabaseClient = null;
 if (window.supabase) {
   supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  window.supabaseClient = supabaseClient;
 }
 
 let currentUser = null;
+window.currentUser = null;
 let currentClan = localStorage.getItem('strive_clan') || 'none';
 let currentProfile = {
   clan: currentClan,
@@ -17,6 +19,94 @@ let currentProfile = {
   xp: 0,
   level: 1
 };
+
+// ==========================================
+// 📡 ระบบผูก SensorManager + UI Components
+// ==========================================
+let kaokhetStatusBarInstance = null;
+let kaokhetSettingsPanelInstance = null;
+
+function mapSensorNotifyKind(type) {
+  if (type === 'error') return 'error';
+  if (type === 'warning') return 'warn';
+  if (type === 'success') return 'success';
+  return 'notify';
+}
+
+function syncSensorUserContextFromApp() {
+  if (typeof window === 'undefined') return Promise.resolve();
+  window.supabaseClient = supabaseClient || window.supabaseClient || null;
+  window.currentUser = currentUser || null;
+
+  if (window.kaokhetSensorManager && window.supabaseClient) {
+    window.kaokhetSensorManager.supabase = window.supabaseClient;
+  }
+
+  const activePanel = window.kaokhetDeviceSettingsPanel || kaokhetSettingsPanelInstance;
+  if (activePanel && typeof activePanel.setUserId === 'function') {
+    const nextUserId = currentUser?.id || null;
+    if (activePanel.userId !== nextUserId) {
+      return activePanel.setUserId(nextUserId);
+    }
+  }
+  return Promise.resolve();
+}
+
+async function ensureSensorSystemBound() {
+  if (typeof window === 'undefined') return null;
+
+  if (!window.kaokhetSensorManager && typeof window.SensorManager === 'function') {
+    window.kaokhetSensorManager = new window.SensorManager(supabaseClient, (type, msg) => {
+      showToast(msg, { kind: mapSensorNotifyKind(type) });
+      const activeBar = window.kaokhetDeviceStatusBar || kaokhetStatusBarInstance;
+      if (activeBar && typeof activeBar.notify === 'function') {
+        activeBar.notify(type, msg);
+      }
+    });
+  }
+
+  const mgr = window.kaokhetSensorManager;
+  if (mgr) {
+    mgr.supabase = supabaseClient || mgr.supabase;
+  }
+
+  const statusContainer =
+    document.getElementById('topDeviceStatusBar') ||
+    document.getElementById('device-status-bar-container');
+  if (mgr && statusContainer && !window.kaokhetDeviceStatusBar && !kaokhetStatusBarInstance && typeof window.DeviceStatusBar === 'function') {
+    const instance = new window.DeviceStatusBar(statusContainer, mgr, {
+      onOpenSettings: () => {
+        const settingsModal = document.getElementById('device-settings-modal');
+        const settingsEl =
+          document.getElementById('profileDeviceSettings') ||
+          document.getElementById('device-settings-panel-container');
+        if (settingsModal && typeof openTopLayer === 'function') {
+          openTopLayer('device-settings-modal', 'flex');
+        } else if (typeof switchScreen === 'function') {
+          switchScreen('screen-profile');
+          settingsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      },
+    });
+    kaokhetStatusBarInstance = instance;
+    window.kaokhetDeviceStatusBar = instance;
+  }
+
+  const settingsContainer =
+    document.getElementById('profileDeviceSettings') ||
+    document.getElementById('device-settings-panel-container');
+  if (mgr && settingsContainer && !window.kaokhetDeviceSettingsPanel && !kaokhetSettingsPanelInstance && typeof window.DeviceSettingsPanel === 'function') {
+    const panelInstance = new window.DeviceSettingsPanel(settingsContainer, mgr, {
+      userId: currentUser?.id || null,
+    });
+    kaokhetSettingsPanelInstance = panelInstance;
+    window.kaokhetDeviceSettingsPanel = panelInstance;
+  } else {
+    await syncSensorUserContextFromApp();
+  }
+
+  return mgr || null;
+}
 
 // ==========================================
 // 🛡️ ระบบจัดการเลเยอร์กลาง (Dynamic Layer Manager)
@@ -44,6 +134,19 @@ function closeTopLayer(modalId) {
 // ==========================================
 // 🔐 ระบบล็อกอิน & โปรไฟล์ผู้ใช้จริง (Supabase Auth)
 // ==========================================
+
+function showAuthScreen() {
+  const authScreen = document.getElementById('screen-auth');
+  const mapScreen = document.getElementById('screen-map');
+  if (mapScreen) {
+    mapScreen.classList.remove('active');
+    mapScreen.style.display = 'none';
+  }
+  if (authScreen) {
+    authScreen.style.display = 'flex';
+    authScreen.classList.add('active');
+  }
+}
 
 async function handleAuthLogin(e) {
   e.preventDefault();
@@ -94,6 +197,7 @@ async function handleAuthLogin(e) {
 
 async function initUserProfile(user, preferredDisplayName = '') {
   currentUser = user;
+  window.currentUser = user;
 
   const { data } = await supabaseClient
     .from('profiles')
@@ -134,6 +238,8 @@ async function initUserProfile(user, preferredDisplayName = '') {
     }
   }
 
+  await ensureSensorSystemBound();
+
   if (typeof initClanSystem === 'function') {
     await initClanSystem();
   }
@@ -147,34 +253,57 @@ async function initUserProfile(user, preferredDisplayName = '') {
 }
 
 async function restoreSessionOnLoad() {
-  if (!supabaseClient || !supabaseClient.auth) return;
+  if (!supabaseClient || !supabaseClient.auth) {
+    showAuthScreen();
+    return;
+  }
 
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
     if (session?.user) {
       const authScreen = document.getElementById('screen-auth');
-      if (authScreen) authScreen.style.display = 'none';
+      if (authScreen) {
+        authScreen.style.display = 'none';
+        authScreen.classList.remove('active');
+      }
 
       await initUserProfile(session.user);
       loginSuccess(session.user.email);
+    } else {
+      showAuthScreen();
     }
   } catch (err) {
     console.error('Error restoring session:', err);
+    showAuthScreen();
   }
 }
 
 function updateProfileUI() {
-  const lvlEl = document.getElementById('profile-level-display');
-  const xpEl = document.getElementById('profile-xp-display');
+  const safeXp = Math.max(0, Math.floor(Number(currentProfile?.xp) || 0));
+  if (typeof calculateUserLevelState === 'function') {
+    const lvState = calculateUserLevelState(safeXp);
+    currentProfile.xp = lvState.totalXp;
+    currentProfile.level = lvState.level;
+  } else {
+    currentProfile.level = Math.max(1, Math.floor(Number(currentProfile?.level) || 1));
+  }
+
   const pointsEl = document.getElementById('user-points-val');
   const sponsorPointsEl = document.getElementById('sponsor-user-points');
   const detailPoints = document.getElementById('detail-points');
 
-  if (lvlEl) lvlEl.textContent = `🔰 เลเวล ${currentProfile.level}: เจ้าเมืองผู้ชำนาญการ`;
-  if (xpEl) xpEl.textContent = `⭐ สะสม ${currentProfile.xp} / ${currentProfile.level * 200} XP`;
   if (pointsEl) pointsEl.textContent = `${(currentProfile.points || 0).toLocaleString()} Points`;
   if (sponsorPointsEl) sponsorPointsEl.textContent = `${(currentProfile.points || 0).toLocaleString()} Points`;
   if (detailPoints) detailPoints.textContent = `${(currentProfile.points || 0).toLocaleString()} คะแนน`;
+
+  if (typeof renderUserLevelAndRankUi === 'function') {
+    renderUserLevelAndRankUi(currentProfile.xp);
+  } else {
+    const lvlEl = document.getElementById('profile-level-display');
+    const xpEl = document.getElementById('profile-xp-display');
+    if (lvlEl) lvlEl.textContent = `🔰 เลเวล ${currentProfile.level}`;
+    if (xpEl) xpEl.textContent = `⭐ สะสม ${currentProfile.xp.toLocaleString()} XP`;
+  }
 
   if (typeof loadProfileModuleData === 'function') {
     loadProfileModuleData();
@@ -209,12 +338,15 @@ function loginSuccess(emailOrName) {
 
 async function handleLogout() {
   currentUser = null;
+  window.currentUser = null;
   currentProfile = {
     clan: currentClan,
     points: 0,
     xp: 0,
     level: 1
   };
+
+  await syncSensorUserContextFromApp();
 
   if (typeof sponsorRealtimeChannel !== 'undefined' && sponsorRealtimeChannel && supabaseClient && typeof supabaseClient.removeChannel === 'function') {
     try {
@@ -233,6 +365,7 @@ async function handleLogout() {
   const mapScreen = document.getElementById('screen-map');
   if (mapScreen) {
     mapScreen.classList.remove('active');
+    mapScreen.style.display = 'none';
   }
   if (authScreen) {
     authScreen.style.display = 'flex';
@@ -240,16 +373,105 @@ async function handleLogout() {
   }
 }
 
-function showToast(msg) {
-  const toast = document.getElementById('toast-notification');
-  if (toast) {
-    toast.innerText = msg;
-    toast.style.display = 'block';
+let _lastToastText = '';
+let _lastToastAt = 0;
 
-    if (typeof window.playUiSound === 'function') window.playUiSound('notify');
-
-    setTimeout(() => { toast.style.display = 'none'; }, 3400);
+function detectToastKind(msg, explicitKind = '') {
+  if (explicitKind) return explicitKind;
+  const text = String(msg || '');
+  if (text.includes('เลเวลอัป') || text.includes('🏆') || text.includes('ยินดีด้วย')) {
+    return 'levelup';
   }
+  if (text.includes('❌') || text.includes('ไม่สำเร็จ') || text.includes('ข้อผิดพลาด')) {
+    return 'error';
+  }
+  if (text.includes('⚠️') || text.includes('🚨')) {
+    return 'warn';
+  }
+  if (text.includes('✅') || text.includes('🎉') || text.includes('✨')) {
+    return 'success';
+  }
+  return 'notify';
+}
+
+function showToast(msg, options = {}) {
+  if (!msg) return;
+
+  const text = String(msg);
+  const now = Date.now();
+  const kind = detectToastKind(text, options?.kind || '');
+
+  // กันโทสต์ข้อความเดียวกันเด้งซ้ำรัวๆ ภายใน 900ms
+  if (text === _lastToastText && now - _lastToastAt < 900) {
+    return;
+  }
+  _lastToastText = text;
+  _lastToastAt = now;
+
+  let toast = document.getElementById('toast-notification');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'toast-notification';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    Object.assign(toast.style, {
+      position: 'fixed',
+      top: '64px',
+      bottom: 'auto',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      display: 'none',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: 'fit-content',
+      maxWidth: 'calc(100vw - 32px)',
+      height: 'auto',
+      minHeight: '0',
+      maxHeight: 'none',
+      padding: '5px 12px',
+      borderRadius: '10px',
+      background: 'rgba(15, 23, 42, 0.94)',
+      color: '#ffffff',
+      fontSize: '13px',
+      fontWeight: '600',
+      lineHeight: '1.3',
+      textAlign: 'center',
+      whiteSpace: 'normal',
+      wordBreak: 'normal',
+      overflowWrap: 'normal',
+      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
+      border: '1px solid rgba(255, 255, 255, 0.14)',
+      zIndex: '99999',
+      pointerEvents: 'none'
+    });
+    document.body.appendChild(toast);
+  }
+
+  const borderByKind = {
+    success: '1px solid rgba(74, 222, 128, 0.55)',
+    levelup: '1px solid rgba(250, 204, 21, 0.7)',
+    warn: '1px solid rgba(251, 191, 36, 0.65)',
+    error: '1px solid rgba(248, 113, 113, 0.7)',
+    notify: '1px solid rgba(255, 255, 255, 0.14)'
+  };
+  toast.style.border = borderByKind[kind] || borderByKind.notify;
+
+  toast.textContent = text;
+  toast.style.display = 'inline-flex';
+
+  const soundPlayer =
+    (typeof window !== 'undefined' && (window.playUiSound || window.playSound)) ||
+    (typeof playUiSound === 'function' ? playUiSound : null);
+
+  if (typeof soundPlayer === 'function') {
+    soundPlayer(kind);
+  }
+
+  if (toast._hideTimer) clearTimeout(toast._hideTimer);
+  const durationMs = Number(options?.duration) || (kind === 'levelup' ? 4000 : 3400);
+  toast._hideTimer = setTimeout(() => {
+    toast.style.display = 'none';
+  }, durationMs);
 }
 
 async function checkTerritoryDefenseAlert() {
@@ -531,8 +753,6 @@ function locateUser() {
       const lat = pos.coords.latitude, lng = pos.coords.longitude;
       if (map) map.setView([lat, lng], 16);
       updateUserMarker(lat, lng);
-      const locText = document.getElementById('top-location-text');
-      if (locText) locText.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
     },
     (err) => alert('หาตำแหน่งไม่สำเร็จ: ' + err.message)
   );
@@ -568,52 +788,146 @@ function computePaceText(distKm, elapsedSec) {
   return '— min/km';
 }
 
-function updateStats() {
-  const distNumberText = totalDistance.toFixed(2);
-  const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
+function resolveSensorMetric(sensorSnap, capabilityKey, metricKey, fallbackValue) {
+  const isConnected = Boolean(sensorSnap?.connected);
+  const caps = Array.isArray(sensorSnap?.capabilities) ? sensorSnap.capabilities : [];
+  const hasCapability = !capabilityKey || caps.includes(capabilityKey);
+  const metricVal = sensorSnap?.latestMetrics?.[metricKey];
+
+  if (isConnected && hasCapability && typeof metricVal === 'number' && Number.isFinite(metricVal)) {
+    return metricVal;
+  }
+  return fallbackValue;
+}
+
+let elevationGain = 0;
+let lastAltitude = null;
+
+function clearLiveSensorSamplesIfConnected() {
+  const mgr = window.kaokhetSensorManager;
+  if (mgr?.state) {
+    mgr.state.samples = {
+      heartRate: [],
+      cadence: [],
+      spo2: [],
+      skinTemp: [],
+      hrvMs: [],
+    };
+    mgr.state.latestMetrics = {
+      ...mgr.state.latestMetrics,
+      heartRate: null,
+      cadence: null,
+      spo2: null,
+      skinTemp: null,
+      hrvMs: null,
+      calories: null,
+      steps: null,
+    };
+    if (typeof mgr._emit === 'function') {
+      mgr._emit();
+    }
+  }
+}
+
+function getCurrentSessionMetrics() {
+  const elapsed = startTime ? Math.max(0, Math.floor((Date.now() - startTime) / 1000)) : 0;
+  const distNum = typeof totalDistance !== 'undefined' ? Number(totalDistance) || 0 : 0;
+  const distNumberText = distNum.toFixed(2);
   const timeText = formatTime(elapsed);
-  const calories = Math.round(steps * 0.04);
-  const avgSpeed = elapsed > 0 && totalDistance > 0
-    ? `${(totalDistance / (elapsed / 3600)).toFixed(1)} กม./ชม.`
+  const paceText = computePaceText(distNum, elapsed);
+  const avgSpeedText = elapsed > 0 && distNum > 0
+    ? `${(distNum / (elapsed / 3600)).toFixed(1)} กม./ชม.`
     : '— กม./ชม.';
-  const paceText = computePaceText(totalDistance, elapsed);
-  const cadenceVal = elapsed > 0 ? Math.round((steps / elapsed) * 60) : 0;
+
+  const sensorSnap = window.kaokhetSensorManager?.getSnapshot?.();
+  const effectiveSteps = resolveSensorMetric(sensorSnap, 'steps', 'steps', typeof steps !== 'undefined' ? Number(steps) || 0 : 0);
+  const fallbackCadence = elapsed > 0 ? Math.round((effectiveSteps / elapsed) * 60) : 0;
+  const cadenceVal = resolveSensorMetric(sensorSnap, 'cadence', 'cadence', fallbackCadence);
+  const calories = Math.round(effectiveSteps * 0.04);
+  const elevVal = Math.max(0, Math.round(Number(elevationGain) || 0));
+
+  const hasHeartRateCapability = Boolean(
+    sensorSnap?.connected &&
+    Array.isArray(sensorSnap.capabilities) &&
+    sensorSnap.capabilities.includes('heart_rate')
+  );
+  const liveHeartRate = hasHeartRateCapability &&
+    typeof sensorSnap.latestMetrics?.heartRate === 'number' &&
+    Number.isFinite(sensorSnap.latestMetrics.heartRate)
+    ? Math.round(sensorSnap.latestMetrics.heartRate)
+    : null;
+
+  return {
+    elapsed,
+    distNum,
+    distNumberText,
+    timeText,
+    paceText,
+    avgSpeedText,
+    effectiveSteps,
+    cadenceVal,
+    calories,
+    elevVal,
+    liveHeartRate,
+    pointsVal: Number(currentProfile?.points) || 0,
+  };
+}
+
+function populateSummaryModalFromMetrics(m) {
+  const elDist = document.getElementById('summary-distance');
+  const elTime = document.getElementById('summary-time');
+  const elPace = document.getElementById('summary-pace');
+  const elSteps = document.getElementById('summary-steps');
+  const elCal = document.getElementById('summary-calories');
+  const elCadence = document.getElementById('summary-cadence');
+  const elSpeed = document.getElementById('summary-speed');
+  const elElevation = document.getElementById('summary-elevation');
+  const elHeart = document.getElementById('summary-heart');
+
+  if (elDist) elDist.textContent = `${m.distNumberText} กม.`;
+  if (elTime) elTime.textContent = m.timeText;
+  if (elPace) elPace.textContent = m.paceText;
+  if (elSteps) elSteps.textContent = m.effectiveSteps.toLocaleString();
+  if (elCal) elCal.textContent = `${m.calories} kcal`;
+  if (elCadence) elCadence.textContent = `${m.cadenceVal} spm`;
+  if (elSpeed) elSpeed.textContent = m.avgSpeedText;
+  if (elElevation) elElevation.textContent = `${m.elevVal} ม.`;
+  if (elHeart) elHeart.textContent = m.liveHeartRate !== null ? `${m.liveHeartRate} bpm` : '— bpm';
+}
+
+function updateStats() {
+  const m = getCurrentSessionMetrics();
 
   const statDistEl = document.getElementById('stat-distance');
   const statTimeEl = document.getElementById('stat-time');
-  const statStepsEl = document.getElementById('stat-steps');
-  const statCalEl = document.getElementById('stat-cal');
-  if (statDistEl) statDistEl.textContent = distNumberText;
-  if (statTimeEl) statTimeEl.textContent = timeText;
-  if (statStepsEl) statStepsEl.textContent = steps.toLocaleString();
-  if (statCalEl) statCalEl.textContent = calories;
+  const statPaceEl = document.getElementById('stat-pace');
+  const statHeartEl = document.getElementById('stat-heart');
 
-  const detailDistEl = document.getElementById('detail-distance');
-  const detailTimeEl = document.getElementById('detail-time');
-  const detailPaceEl = document.getElementById('detail-pace');
-  const detailSpeedEl = document.getElementById('detail-speed');
+  if (statDistEl) statDistEl.textContent = m.distNumberText;
+  if (statTimeEl) statTimeEl.textContent = m.timeText;
+  if (statPaceEl) statPaceEl.textContent = m.paceText;
+  if (statHeartEl) statHeartEl.textContent = m.liveHeartRate !== null ? `${m.liveHeartRate}` : '—';
+
   const detailCadenceEl = document.getElementById('detail-cadence');
   const detailStepsEl = document.getElementById('detail-steps');
   const detailCalEl = document.getElementById('detail-cal');
+  const detailSpeedEl = document.getElementById('detail-speed');
+  const detailElevationEl = document.getElementById('detail-elevation');
   const detailPointsEl = document.getElementById('detail-points');
 
-  if (detailDistEl) detailDistEl.textContent = `${distNumberText} กม.`;
-  if (detailTimeEl) detailTimeEl.textContent = timeText;
-  if (detailPaceEl) detailPaceEl.textContent = paceText;
-  if (detailSpeedEl) detailSpeedEl.textContent = avgSpeed;
-  if (detailCadenceEl) detailCadenceEl.textContent = `${cadenceVal} spm`;
-  if (detailStepsEl) detailStepsEl.textContent = `${steps.toLocaleString()} ก้าว`;
-  if (detailCalEl) detailCalEl.textContent = `${calories} kcal`;
-  if (detailPointsEl) detailPointsEl.textContent = `${(currentProfile.points || 0).toLocaleString()} คะแนน`;
+  if (detailCadenceEl) detailCadenceEl.textContent = `${m.cadenceVal} spm`;
+  if (detailStepsEl) detailStepsEl.textContent = `${m.effectiveSteps.toLocaleString()} ก้าว`;
+  if (detailCalEl) detailCalEl.textContent = `${m.calories} kcal`;
+  if (detailSpeedEl) detailSpeedEl.textContent = m.avgSpeedText;
+  if (detailElevationEl) detailElevationEl.textContent = `${m.elevVal} ม.`;
+  if (detailPointsEl) detailPointsEl.textContent = `${m.pointsVal.toLocaleString()} คะแนน`;
+
   if (typeof updatePocketLockMetrics === 'function') {
-    updatePocketLockMetrics(`${distNumberText} กม.`, timeText);
+    updatePocketLockMetrics(`${m.distNumberText} กม.`, m.timeText);
   }
 }
 
 function startTracking() {
-  isTracking = true;
-  startTime = Date.now();
-
   isTracking = true;
   startTime = Date.now();
   startTimeISO = new Date().toISOString();
@@ -624,24 +938,30 @@ function startTracking() {
   startingPoint = null;
   isCapturedSuccess = false;
 
+  if (typeof resetAntiCheatState === 'function') {
+    resetAntiCheatState();
+  }
+
   if (routePolyline) { map.removeLayer(routePolyline); routePolyline = null; }
 
   const startBtn = document.getElementById('start-btn');
-  startBtn.textContent = 'STOP';
-  startBtn.classList.add('tracking');
+  if (startBtn) {
+    startBtn.textContent = 'STOP';
+    startBtn.classList.add('tracking');
+  }
 
   timerInterval = setInterval(updateStats, 1000);
 
   if (navigator.geolocation) {
     watchId = navigator.geolocation.watchPosition(
-      (pos) => { processNewCoordinate(pos.coords.latitude, pos.coords.longitude); },
+      (pos) => { processNewCoordinate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy); },
       (err) => console.log('GPS error:', err.message),
       { enableHighAccuracy: true, maximumAge: 1000, distanceFilter: 1 }
     );
   }
 }
 
-function processNewCoordinate(lat, lng) {
+function processNewCoordinate(lat, lng, accuracy = null) {
   updateUserMarker(lat, lng);
   const currentLatLng = [lat, lng];
 
@@ -651,8 +971,19 @@ function processNewCoordinate(lat, lng) {
       .addTo(map).bindPopup('จุดเริ่มต้นออกตัว 🚀');
   }
 
+  const segmentCheck = typeof inspectGpsSegmentAntiCheat === 'function'
+    ? inspectGpsSegmentAntiCheat(lat, lng, accuracy, Date.now())
+    : { allowDistance: true, segmentKm: null };
+
+  if (segmentCheck.allowDistance === false) {
+    return;
+  }
+
   if (lastPosition) {
-    const dist = map.distance([lastPosition.lat, lastPosition.lng], currentLatLng) / 1000;
+    const dist = typeof segmentCheck.segmentKm === 'number' && segmentCheck.segmentKm > 0
+      ? segmentCheck.segmentKm
+      : map.distance([lastPosition.lat, lastPosition.lng], currentLatLng) / 1000;
+
     totalDistance += dist;
     if (dist > 0.0005) {
       steps += Math.floor(dist * 1300);
@@ -662,8 +993,7 @@ function processNewCoordinate(lat, lng) {
       const distanceToStart = map.distance(currentLatLng, [startingPoint.lat, startingPoint.lng]);
       if (distanceToStart < 15 && !isCapturedSuccess) {
         isCapturedSuccess = true;
-        addPlayerXP(100);
-        showToast('🎉 ยินดีด้วย! คุณเดินวนครบรอบและยึดครองพื้นที่สำเร็จ! (+100 XP)');
+        showToast('🎉 ยินดีด้วย! คุณเดินวนครบรอบและเข้าข่ายยึดครองพื้นที่ (รอตรวจสอบเมื่อจบทริป)');
       }
     }
   }
@@ -679,6 +1009,101 @@ function processNewCoordinate(lat, lng) {
   }
 
   map.setView(currentLatLng, map.getZoom());
+}
+
+async function executeDatabaseInsert() {
+  if (!supabaseClient || !currentUser) {
+    showToast('⚠️ กรุณาล็อกอินก่อนบันทึกข้อมูล');
+    return false;
+  }
+
+  const currentDistKm = typeof totalDistance !== 'undefined' ? Number(totalDistance) || 0 : 0;
+  const distanceInMeters = Math.round(currentDistKm * 1000);
+  const stepsVal = typeof steps !== 'undefined' ? Number(steps) || 0 : 0;
+  const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
+  const endedAtISO = new Date().toISOString();
+
+  const sensorSummary =
+    typeof window.kaokhetSensorManager?.buildJourneySummary === 'function'
+      ? window.kaokhetSensorManager.buildJourneySummary({
+        distance_meters: distanceInMeters,
+        steps: stepsVal,
+        duration_seconds: elapsed,
+      })
+      : null;
+
+  if (typeof evaluateJourneyFairPlay === 'function') {
+    evaluateJourneyFairPlay({
+      distanceKm: currentDistKm,
+      elapsedSec: elapsed,
+      stepsCount: stepsVal
+    });
+  }
+
+  try {
+    if (typeof submitJourneyToBackendAndSync !== 'function') {
+      showToast('❌ ไม่พบฟังก์ชัน submitJourneyToBackendAndSync');
+      return false;
+    }
+
+    const result = await submitJourneyToBackendAndSync({
+      stepsCount: stepsVal,
+      startedAtISO: startTimeISO || endedAtISO,
+      endedAtISO,
+      claimedCaptured: Boolean(isCapturedSuccess),
+      fallbackPoints: pathCoordinates,
+      sensorSummary
+    });
+
+    if (!result) {
+      return false;
+    }
+
+    const serverFairPlay = Boolean(result.passed);
+    const serverCaptured = Boolean(result.is_captured);
+    const serverDistKm = Number(result.computed_distance_km) || 0;
+    const serverDistMeters = Math.round(serverDistKm * 1000);
+
+    if (serverFairPlay) {
+      if (typeof recordClanWarContribution === 'function') {
+        await recordClanWarContribution({
+          distanceMeters: serverDistMeters,
+          steps: stepsVal,
+          isCaptured: serverCaptured,
+          isFairPlay: true
+        });
+      }
+
+      if (typeof contributeDistanceToRaidBoss === 'function' && serverDistKm > 0) {
+        await contributeDistanceToRaidBoss(serverDistKm);
+      }
+
+      if (typeof loadAndSyncWeeklyCaptureQuest === 'function') {
+        await loadAndSyncWeeklyCaptureQuest();
+      }
+
+      showToast('✅ บันทึกข้อมูลเรียบร้อย! กำลังเปิดหน้าแต่งรูป...');
+    }
+
+    if (typeof loadCapturedTerritories === 'function') {
+      loadCapturedTerritories(activeSideMode === 'mine' ? 'mine' : 'all');
+    }
+    if (typeof loadSponsorNodesOnMap === 'function') {
+      await loadSponsorNodesOnMap(
+        activeSideMode === 'sponsors' || activeSideMode === 'boss' ? activeSideMode : 'all',
+        { preserveOpenPopup: true }
+      );
+    }
+    if (typeof scheduleFogRefresh === 'function') {
+      scheduleFogRefresh();
+    }
+
+    return true;
+  } catch (err) {
+    console.error('❌ [DEBUG] submit_validated_journey error:', err);
+    showToast('❌ บันทึกไม่สำเร็จ: ' + (err?.message || 'เกิดข้อผิดพลาด'));
+    return false;
+  }
 }
 
 async function contributeDistanceToRaidBoss(distKm) {
@@ -737,8 +1162,25 @@ async function contributeDistanceToRaidBoss(distKm) {
 }
 
 async function addPlayerXP(amount) {
-  currentProfile.xp += amount;
-  currentProfile.level = Math.floor(currentProfile.xp / 200) + 1;
+  const addVal = Math.max(0, Math.floor(Number(amount) || 0));
+  if (addVal <= 0) return;
+
+  if (typeof grantUserXpAndSync === 'function') {
+    const nextState = await grantUserXpAndSync({ bonusXp: addVal, isFairPlay: true });
+    if (nextState) {
+      currentProfile.xp = nextState.totalXp;
+      currentProfile.level = nextState.level;
+    }
+    if (typeof syncLevelFrameNotifications === 'function') {
+      await syncLevelFrameNotifications({ currentLevel: currentProfile.level });
+    }
+    return;
+  }
+
+  currentProfile.xp = Math.max(0, Math.floor(Number(currentProfile.xp) || 0)) + addVal;
+  currentProfile.level = typeof calculateUserLevelState === 'function'
+    ? calculateUserLevelState(currentProfile.xp).level
+    : Math.max(1, Number(currentProfile.level) || 1);
   updateProfileUI();
 
   if (currentUser && supabaseClient) {
@@ -838,7 +1280,11 @@ async function loadCapturedTerritories(filterMode = 'all') {
 function stopTracking() {
   isTracking = false;
   clearInterval(timerInterval);
-  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  timerInterval = null;
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
 
   const startBtn = document.getElementById('start-btn');
   if (startBtn) {
@@ -846,35 +1292,7 @@ function stopTracking() {
     startBtn.classList.remove('tracking');
   }
 
-  const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
-  const distNum = typeof totalDistance !== 'undefined' ? Number(totalDistance) || 0 : 0;
-  const distKm = distNum.toFixed(2);
-  const paceStr = computePaceText(distNum, elapsed);
-  const stepsVal = typeof steps !== 'undefined' ? Number(steps) || 0 : 0;
-  const calVal = Math.round(stepsVal * 0.04);
-  const cadenceVal = elapsed > 0 ? Math.round((stepsVal / elapsed) * 60) : 0;
-  const heartVal = typeof avgHeartRate !== 'undefined' ? avgHeartRate : 0;
-
-  const elDist = document.getElementById('summary-distance');
-  if (elDist) elDist.textContent = `${distKm} กม.`;
-
-  const elTime = document.getElementById('summary-time');
-  if (elTime) elTime.textContent = formatTime(elapsed);
-
-  const elPace = document.getElementById('summary-pace');
-  if (elPace) elPace.textContent = paceStr;
-
-  const elSteps = document.getElementById('summary-steps');
-  if (elSteps) elSteps.textContent = stepsVal.toLocaleString();
-
-  const elCal = document.getElementById('summary-calories');
-  if (elCal) elCal.textContent = `${calVal} kcal`;
-
-  const elCadence = document.getElementById('summary-cadence');
-  if (elCadence) elCadence.textContent = `${cadenceVal} spm`;
-
-  const elHeart = document.getElementById('summary-heart');
-  if (elHeart) elHeart.textContent = `${heartVal} bpm`;
+  populateSummaryModalFromMetrics(getCurrentSessionMetrics());
 
   if (typeof openTopLayer === 'function') {
     openTopLayer('summary-modal', 'flex');
@@ -885,8 +1303,21 @@ function stopTracking() {
 function resetModal() {
   closeTopLayer('summary-modal');
   closeTopLayer('share-modal');
+
+  if (timerInterval) {
+    clearInterval(timerInterval);
+    timerInterval = null;
+  }
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+  isTracking = false;
+
   totalDistance = 0;
   steps = 0;
+  elevationGain = 0;
+  lastAltitude = null;
   startTime = null;
   startTimeISO = null;
   lastPosition = null;
@@ -894,10 +1325,19 @@ function resetModal() {
   pathCoordinates = [];
   isCapturedSuccess = false;
 
-  if (routePolyline) {
+  clearLiveSensorSamplesIfConnected();
+
+  if (routePolyline && map) {
     map.removeLayer(routePolyline);
     routePolyline = null;
   }
+
+  const startBtn = document.getElementById('start-btn');
+  if (startBtn) {
+    startBtn.textContent = 'KAOKHET';
+    startBtn.classList.remove('tracking');
+  }
+
   updateStats();
   showToast('🗑️ รีเซ็ตข้อมูลเรียบร้อย');
 }
@@ -917,152 +1357,12 @@ function resumeTracking() {
 
   if (navigator.geolocation && watchId === null) {
     watchId = navigator.geolocation.watchPosition(
-      (pos) => { processNewCoordinate(pos.coords.latitude, pos.coords.longitude); },
+      (pos) => { processNewCoordinate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy); },
       (err) => console.log('GPS error:', err.message),
       { enableHighAccuracy: true, maximumAge: 1000, distanceFilter: 1 }
     );
   }
   showToast('▶️ ดำเนินกิจกรรมต่อ...');
-}
-
-// 💾 บันทึกข้อมูลลง Supabase เมื่อกดปุ่มจาก Summary Modal (พร้อม Debug Log + กันโกง + พอยต์/XP/แคลน)
-async function executeDatabaseInsert() {
-  console.log("🚀 [DEBUG] เริ่มต้นกระบวนการบันทึกข้อมูลลง Supabase...");
-
-  if (!supabaseClient || !currentUser) {
-    console.warn("⚠️ [DEBUG] ไม่พบ Supabase Client หรือ User ที่ล็อกอิน");
-    showToast('⚠️ กรุณาล็อกอินก่อนบันทึกข้อมูล');
-    return false;
-  }
-
-  const currentDistKm = typeof totalDistance !== 'undefined' ? Number(totalDistance) || 0 : 0;
-  const distanceInMeters = Math.round(currentDistKm * 1000);
-  const stepsVal = typeof steps !== 'undefined' ? Number(steps) || 0 : 0;
-  const calories = Math.round(stepsVal * 0.04);
-  const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
-
-  console.log("📊 [DEBUG] สถิติที่จะบันทึก:", { currentDistKm, distanceInMeters, stepsVal, calories, elapsed });
-
-  // 1. ประเมินกันโกงก่อนบันทึกข้อมูลและจ่ายรางวัลทุกประเภท
-  const fairPlay = typeof evaluateJourneyFairPlay === 'function'
-    ? evaluateJourneyFairPlay({
-      distanceKm: currentDistKm,
-      elapsedSec: elapsed,
-      stepsCount: stepsVal
-    })
-    : { passed: true, flags: [], reasons: [], logSummary: null };
-
-  const rawCaptured = typeof isCapturedSuccess !== 'undefined' ? Boolean(isCapturedSuccess) : false;
-  const effectiveCaptured = fairPlay.passed ? rawCaptured : false;
-
-  let paceDbStr = '0:00';
-  if (currentDistKm > 0.01 && elapsed > 0) {
-    const paceTotalSec = elapsed / currentDistKm;
-    const paceMin = Math.floor(paceTotalSec / 60);
-    const paceSec = Math.floor(paceTotalSec % 60).toString().padStart(2, '0');
-    paceDbStr = `${paceMin}:${paceSec}`;
-  }
-  const cadenceVal = elapsed > 0 ? Math.round((stepsVal / elapsed) * 60) : 0;
-
-  const endedAtISO = new Date().toISOString();
-  const tripData = {
-    user_id: currentUser.id,
-    started_at: startTimeISO || endedAtISO,
-    ended_at: endedAtISO,
-    distance_meters: distanceInMeters,
-    steps: stepsVal,
-    calories: calories,
-    pace: paceDbStr,
-    cadence: cadenceVal,
-    elevation_gain: 0,
-    avg_heart_rate: 125,
-    path_coordinates: typeof pathCoordinates !== 'undefined' ? [...pathCoordinates] : [],
-    is_captured: effectiveCaptured,
-    activity_title: effectiveCaptured
-      ? 'วิ่งยึดพื้นที่สำเร็จ 👑'
-      : 'วิ่งออกกำลังกายทั่วไป 🏃'
-  };
-
-  console.log("📦 [DEBUG] Payload ที่ส่งเข้าตาราง journeys:", tripData);
-
-  try {
-    const { data, error } = await supabaseClient
-      .from('journeys')
-      .insert([tripData])
-      .select();
-
-    if (error) {
-      console.error('❌ [DEBUG] Supabase insert error:', error);
-      showToast('❌ บันทึกไม่สำเร็จ: ' + error.message);
-      return false;
-    }
-
-    console.log('✅ [DEBUG] บันทึกสำเร็จ ได้รับข้อมูลตอบกลับ:', data);
-
-    // 2. จ่ายพอยต์แลกรางวัล (คุมเพดานรายวัน)
-    if (typeof grantRewardPointsAndSync === 'function') {
-      await grantRewardPointsAndSync({
-        distanceKm: currentDistKm,
-        isCaptured: effectiveCaptured,
-        isFairPlay: fairPlay.passed
-      });
-    }
-
-    // 3. จ่าย XP ผู้เล่นผ่าน profileModule.js (ยึดระบบ Lv.1-50 เป็นหลัก ไม่ตีกับสูตรเดิม)
-    if (typeof grantUserXpAndSync === 'function') {
-      await grantUserXpAndSync({
-        distanceMeters: distanceInMeters,
-        steps: stepsVal,
-        isCaptured: effectiveCaptured,
-        isFairPlay: fairPlay.passed
-      });
-    } else if (typeof addPlayerXP === 'function' && fairPlay.passed) {
-      await addPlayerXP(Math.floor(currentDistKm * 50));
-    }
-
-    // 4. จ่ายแต้มสงครามแคลนและ XP แคลน
-    if (typeof recordClanWarContribution === 'function') {
-      await recordClanWarContribution({
-        distanceMeters: distanceInMeters,
-        steps: stepsVal,
-        isCaptured: effectiveCaptured,
-        isFairPlay: fairPlay.passed
-      });
-    }
-
-    if (typeof contributeDistanceToRaidBoss === 'function' && currentDistKm > 0 && fairPlay.passed) {
-      await contributeDistanceToRaidBoss(currentDistKm);
-    }
-
-    if (typeof loadAndSyncWeeklyCaptureQuest === 'function' && fairPlay.passed) {
-      await loadAndSyncWeeklyCaptureQuest();
-    }
-
-    if (!fairPlay.passed) {
-      console.warn('🚨 [ANTI-CHEAT LOG]:', fairPlay.logSummary);
-      showToast('⚠️ รอบนี้เข้าข่ายความเร็ว/พิกัดผิดปกติ ระบบจึงงดนับพอยต์ XP และการยึดพื้นที่ชั่วคราว');
-    } else {
-      showToast('✅ บันทึกข้อมูลเรียบร้อย! กำลังเปิดหน้าแต่งรูป...');
-    }
-
-    if (typeof loadCapturedTerritories === 'function') {
-      loadCapturedTerritories(activeSideMode === 'mine' ? 'mine' : 'all');
-    }
-    if (typeof loadSponsorNodesOnMap === 'function') {
-      await loadSponsorNodesOnMap(
-        activeSideMode === 'sponsors' || activeSideMode === 'boss' ? activeSideMode : 'all',
-        { preserveOpenPopup: true }
-      );
-    }
-    if (typeof scheduleFogRefresh === 'function') {
-      scheduleFogRefresh();
-    }
-    return true;
-  } catch (err) {
-    console.error('❌ [DEBUG] Unexpected insert error:', err);
-    showToast('❌ เกิดข้อผิดพลาดในการบันทึกข้อมูล');
-    return false;
-  }
 }
 
 // 📸 กดปุ่มบันทึกจาก Summary Modal: บันทึกลง DB สำเร็จ -> เปิด Studio -> รีเซ็ตหน้าจอหลักเบื้องหลัง
@@ -1087,35 +1387,16 @@ async function openShareModal() {
 // ✖️ ปิดหน้าต่าง Studio และเคลียร์ค่าพร้อมวิ่งรอบใหม่
 function finishActivity() {
   console.log("✨ [DEBUG] ปิดหน้า Studio และรีเซ็ตค่าสถานะระบบ");
-
   if (typeof closeTopLayer === 'function') {
     closeTopLayer('share-modal');
   }
-
   if (typeof resetModal === 'function') {
     resetModal();
   }
-
-  showToast('✨ เสร็จสิ้นกระบวนการ พร้อมลุยรอบใหม่!');
 }
 
 function openSummaryModal() {
-  const distText = document.getElementById('detail-distance')?.textContent || '0.00 กม.';
-  const timeText = document.getElementById('detail-time')?.textContent || '00:00';
-  const paceText = document.getElementById('detail-pace')?.textContent || '— min/km';
-  const stepsText = document.getElementById('detail-steps')?.textContent || '0 ก้าว';
-  const calText = document.getElementById('detail-cal')?.textContent || '0 kcal';
-  const cadenceText = document.getElementById('detail-cadence')?.textContent || '0 spm';
-  const heartText = document.getElementById('detail-heart')?.textContent || '125 bpm';
-
-  document.getElementById('summary-distance').textContent = distText;
-  document.getElementById('summary-time').textContent = timeText;
-  document.getElementById('summary-pace').textContent = paceText;
-  document.getElementById('summary-steps').textContent = stepsText;
-  document.getElementById('summary-calories').textContent = calText;
-  document.getElementById('summary-cadence').textContent = cadenceText;
-  document.getElementById('summary-heart').textContent = heartText;
-
+  populateSummaryModalFromMetrics(getCurrentSessionMetrics());
   if (typeof openTopLayer === 'function') {
     openTopLayer('summary-modal', 'flex');
   }
@@ -1131,8 +1412,18 @@ function switchScreen(screenId) {
   const targetScreen = document.getElementById(screenId);
   if (!targetScreen) return;
 
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.remove('active');
+    if (p.id === 'screen-map' || p.id === 'screen-auth') {
+      p.style.display = 'none';
+    }
+  });
   targetScreen.classList.add('active');
+  if (targetScreen.id === 'screen-map') {
+    targetScreen.style.display = '';
+  } else if (targetScreen.id === 'screen-auth') {
+    targetScreen.style.display = 'flex';
+  }
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   const navBtn = document.querySelector(`[data-screen="${screenId}"]`);
   if (navBtn) navBtn.classList.add('active');
@@ -1146,6 +1437,10 @@ function switchScreen(screenId) {
     updateProfileUI();
     if (typeof loadProfileModuleData === 'function') {
       loadProfileModuleData();
+    }
+    const activePanel = window.kaokhetDeviceSettingsPanel || kaokhetSettingsPanelInstance;
+    if (activePanel && typeof activePanel.loadDevicesList === 'function') {
+      activePanel.loadDevicesList();
     }
   }
 }
@@ -1228,7 +1523,11 @@ function initKaoKhetApp() {
   if (_KaoKhetAppInitialized) return;
   _KaoKhetAppInitialized = true;
 
-  initMusicSystem();
+  ensureSensorSystemBound();
+
+  if (typeof initMusicSystem === 'function') {
+    initMusicSystem();
+  }
   initBottomSheetGestures();
   initSideModeMenu();
   restoreSessionOnLoad();
@@ -1358,8 +1657,7 @@ async function loadAndSyncWeeklyCaptureQuest(prefetchedJourneys = null) {
   const container = document.getElementById('quest-list-container');
   if (!supabaseClient || !currentUser?.id) return;
 
-  const { weekKey, startUtcIso, endUtcIso } = getWeeklyQuestPeriodInfo();
-  const claimStorageKey = `kaokhet_weekly_capture_quest_${currentUser.id}_${weekKey}`;
+  const { startUtcIso, endUtcIso } = getWeeklyQuestPeriodInfo();
 
   try {
     let weeklyCapturedJourneys = [];
@@ -1384,67 +1682,59 @@ async function loadAndSyncWeeklyCaptureQuest(prefetchedJourneys = null) {
       }
     }
 
-    // รวมพื้นที่ยึดครองสะสมในสัปดาห์นี้ (นับทุกครั้งที่เข้าเกณฑ์ยึดพื้นที่ แม้จุดเดิม)
     let totalCapturedSqm = 0;
     weeklyCapturedJourneys.forEach(trip => {
       totalCapturedSqm += calculatePolygonAreaSqm(trip.path_coordinates);
     });
 
     const targetSqm = WEEKLY_CAPTURE_QUEST_CONFIG.targetSqm;
-    const isCompleted = totalCapturedSqm >= targetSqm;
-    const progressPct = Math.min(100, Math.round((totalCapturedSqm / targetSqm) * 100));
-    let isRewardClaimed = localStorage.getItem(claimStorageKey) === 'true';
+    let isCompleted = totalCapturedSqm >= targetSqm;
+    let isRewardClaimed = false;
 
-    // 4. หากทำครบ 5,000 ตร.ม. และยังไม่เคยรับรางวัลของสัปดาห์นี้ -> จ่ายรางวัลทันที
-    if (isCompleted && !isRewardClaimed) {
-      localStorage.setItem(claimStorageKey, 'true'); // ล็อกกันจ่ายซ้ำระหว่างอัปเดต DB
-      isRewardClaimed = true;
+    if (isCompleted) {
+      const { data: claimRes, error: claimErr } = await supabaseClient
+        .rpc('claim_weekly_capture_quest');
 
-      const { data: profileRow, error: fetchErr } = await supabaseClient
-        .from('profiles')
-        .select('points, xp, level')
-        .eq('id', currentUser.id)
-        .maybeSingle();
+      if (!claimErr && claimRes) {
+        totalCapturedSqm = Number(claimRes.total_captured_sqm) || totalCapturedSqm;
+        isCompleted = Boolean(claimRes.is_completed);
+        isRewardClaimed = Boolean(claimRes.is_claimed);
 
-      if (!fetchErr && profileRow) {
-        const nextPoints = (Number(profileRow.points) || 0) + WEEKLY_CAPTURE_QUEST_CONFIG.rewardPoints;
-        const nextXp = (Number(profileRow.xp) || 0) + WEEKLY_CAPTURE_QUEST_CONFIG.rewardXp;
-        const nextLevel = Math.floor(nextXp / 200) + 1;
+        if (claimRes.awarded_now) {
+          const { data: freshProfile } = await supabaseClient
+            .from('profiles')
+            .select('points, xp, level')
+            .eq('id', currentUser.id)
+            .maybeSingle();
 
-        const { error: updateErr } = await supabaseClient
-          .from('profiles')
-          .update({
-            points: nextPoints,
-            xp: nextXp,
-            level: Math.max(Number(profileRow.level) || 1, nextLevel)
-          })
-          .eq('id', currentUser.id);
-
-        if (!updateErr) {
-          currentProfile.points = nextPoints;
-          currentProfile.xp = nextXp;
-          currentProfile.level = Math.max(Number(profileRow.level) || 1, nextLevel);
+          if (freshProfile && typeof currentProfile === 'object' && currentProfile) {
+            currentProfile.points = Number(freshProfile.points) || 0;
+            currentProfile.xp = Number(freshProfile.xp) || 0;
+            currentProfile.level = Number(freshProfile.level) || 1;
+          }
 
           if (typeof updateProfileUI === 'function') {
             updateProfileUI();
           }
+          if (typeof syncLevelFrameNotifications === 'function') {
+            await syncLevelFrameNotifications({ currentLevel: currentProfile.level });
+          }
           if (typeof showToast === 'function') {
             showToast(
-              `🎉 สำเร็จภารกิจสัปดาห์! ยึดพื้นที่ครบ ${targetSqm.toLocaleString()} ตร.ม. รับ +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardPoints} Points และ +${WEEKLY_CAPTURE_QUEST_CONFIG.rewardXp} XP!`
+              `🎉 สำเร็จภารกิจสัปดาห์! ยึดพื้นที่ครบ ${targetSqm.toLocaleString()} ตร.ม. รับ +${claimRes.reward_points} Points และ +${claimRes.reward_xp} XP!`
             );
           }
-        } else {
-          // ปลดล็อกหากอัปเดต DB ไม่สำเร็จเพื่อให้ลองใหม่ได้
-          localStorage.removeItem(claimStorageKey);
-          isRewardClaimed = false;
         }
+      } else if (claimErr) {
+        console.error('claim_weekly_capture_quest error:', claimErr);
       }
     }
 
-    // 5. อัปเดตการแสดงผลใน #quest-list-container (หน้าประวัติ)
+    const progressPct = Math.min(100, Math.round((totalCapturedSqm / targetSqm) * 100));
+
     if (container) {
       const badgeHtml = isCompleted
-        ? `<span style="background:#dcfce7; color:#15803d; font-size:11px; padding:4px 10px; border-radius:12px; font-weight:700; white-space:nowrap;">✅ สำเร็จแล้ว</span>`
+        ? `<span style="background:#dcfce7; color:#15803d; font-size:11px; padding:4px 10px; border-radius:12px; font-weight:700; white-space:nowrap;">${isRewardClaimed ? '✅ สำเร็จแล้ว' : '✅ ครบเป้า'}</span>`
         : `<span style="background:#fef3c7; color:#b45309; font-size:11px; padding:4px 10px; border-radius:12px; font-weight:600; white-space:nowrap;">กำลังทำ (${progressPct}%)</span>`;
 
       container.innerHTML = `

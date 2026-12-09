@@ -11,6 +11,9 @@ let currentStudioData = {
     steps: '0',
     calories: '0',
     cadence: '0',
+    speed: '— กม./ชม.',
+    elevation: '0 ม.',
+    points: '0 แต้ม',
     heart: '125',
     title: '🏃 วิ่งออกกำลังกายทั่วไป',
     date: new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -53,15 +56,40 @@ let initialPinchScale = 1;
 // ============================================================================
 // 1. การจัดการข้อมูลเข้า & เปิด/ปิด Studio
 // ============================================================================
-
 function collectLiveActivityData() {
-    const distText = document.getElementById('detail-distance')?.textContent?.replace(' กม.', '') || '0.00';
-    const timeText = document.getElementById('detail-time')?.textContent || '00:00';
-    const paceText = document.getElementById('detail-pace')?.textContent?.replace(' min/km', '') || '—';
-    const stepsText = document.getElementById('detail-steps')?.textContent?.replace(' ก้าว', '') || '0';
-    const calText = document.getElementById('detail-cal')?.textContent?.replace(' kcal', '') || '0';
-    const cadenceText = document.getElementById('detail-cadence')?.textContent?.replace(' spm', '') || '0';
-    const heartText = document.getElementById('detail-heart')?.textContent?.replace(' bpm', '') || '125';
+    const m = typeof getCurrentSessionMetrics === 'function' ? getCurrentSessionMetrics() : null;
+
+    const distText = m
+        ? m.distNumberText
+        : (document.getElementById('stat-distance')?.textContent?.trim() || '0.00');
+    const timeText = m
+        ? m.timeText
+        : (document.getElementById('stat-time')?.textContent?.trim() || '00:00');
+    const paceRaw = m
+        ? m.paceText
+        : (document.getElementById('stat-pace')?.textContent?.trim() || '—');
+    const paceText = paceRaw.replace(/\s*min\/km$/i, '');
+    const stepsText = m
+        ? m.effectiveSteps.toLocaleString()
+        : (document.getElementById('detail-steps')?.textContent?.replace(' ก้าว', '').trim() || '0');
+    const calText = m
+        ? String(m.calories)
+        : (document.getElementById('detail-cal')?.textContent?.replace(' kcal', '').trim() || '0');
+    const cadenceText = m
+        ? String(m.cadenceVal)
+        : (document.getElementById('detail-cadence')?.textContent?.replace(' spm', '').trim() || '0');
+    const speedText = m
+        ? m.avgSpeedText
+        : (document.getElementById('detail-speed')?.textContent?.trim() || '— กม./ชม.');
+    const elevationText = m
+        ? `${m.elevVal} ม.`
+        : (document.getElementById('detail-elevation')?.textContent?.trim() || '0 ม.');
+    const pointsText = m
+        ? `${m.pointsVal.toLocaleString()} แต้ม`
+        : `${(Number(currentProfile?.points) || 0).toLocaleString()} แต้ม`;
+    const heartText = m && m.liveHeartRate !== null
+        ? String(m.liveHeartRate)
+        : (document.getElementById('stat-heart')?.textContent?.trim() || '—');
 
     currentStudioData = {
         distance: distText,
@@ -70,8 +98,13 @@ function collectLiveActivityData() {
         steps: stepsText,
         calories: calText,
         cadence: cadenceText,
-        heart: heartText === '—' ? '125' : heartText,
-        title: typeof isCapturedSuccess !== 'undefined' && isCapturedSuccess ? '👑 วิ่งยึดพื้นที่สำเร็จ!' : '🏃 วิ่งออกกำลังกายทั่วไป',
+        speed: speedText,
+        elevation: elevationText,
+        points: pointsText,
+        heart: heartText,
+        title: typeof isCapturedSuccess !== 'undefined' && isCapturedSuccess
+            ? '👑 วิ่งยึดพื้นที่สำเร็จ!'
+            : '🏃 วิ่งออกกำลังกายทั่วไป',
         date: new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }),
         pathCoordinates: typeof pathCoordinates !== 'undefined' ? [...pathCoordinates] : [],
         isHistoryMode: false
@@ -159,8 +192,23 @@ function openHistoryShareModal(journeyItem) {
 }
 
 function finishActivity() {
-    if (typeof closeTopLayer === 'function') closeTopLayer('share-modal');
-    if (typeof resetModal === 'function') resetModal();
+    const isHistory = Boolean(currentStudioData?.isHistoryMode);
+
+    if (typeof closeTopLayer === 'function') {
+        closeTopLayer('share-modal');
+    }
+
+    if (isHistory) {
+        if (typeof showToast === 'function') {
+            showToast('🖼️ ปิดหน้าแต่งภาพจากประวัติเรียบร้อย');
+        }
+        return;
+    }
+
+    console.log("✨ [DEBUG] ปิดหน้า Studio และรีเซ็ตค่าสถานะระบบ");
+    if (typeof resetModal === 'function') {
+        resetModal();
+    }
 }
 
 function closeShareModal() {
@@ -679,12 +727,21 @@ function getStudioLogoMarkup(heightPx = 30) {
 
 function getActiveStatsList() {
     const map = {
+        distance: { label: 'ระยะทาง', value: `${currentStudioData.distance} กม.` },
         time: { label: 'เวลาที่ใช้', value: currentStudioData.time },
         pace: { label: 'เพซเฉลี่ย', value: `${currentStudioData.pace} /กม.` },
         steps: { label: 'ก้าวเดิน', value: currentStudioData.steps },
         calories: { label: 'แคลอรี', value: `${currentStudioData.calories} kcal` },
         cadence: { label: 'รอบขา', value: `${currentStudioData.cadence} spm` },
-        heart: { label: 'ชีพจร', value: `${currentStudioData.heart} bpm` }
+        heart: {
+            label: 'ชีพจร',
+            value: currentStudioData.heart && currentStudioData.heart !== '—'
+                ? `${currentStudioData.heart} bpm`
+                : '— bpm'
+        },
+        speed: { label: 'ความเร็วเฉลี่ย', value: currentStudioData.speed || '— กม./ชม.' },
+        elevation: { label: 'ความสูงสะสม', value: currentStudioData.elevation || '0 ม.' },
+        points: { label: 'คะแนนสะสม', value: currentStudioData.points || '0 แต้ม' }
     };
     return studioState.selectedStats.map(k => map[k]).filter(Boolean);
 }
@@ -768,7 +825,7 @@ function renderTemplateClassic() {
                 ${stats.map(s => `
                     <div>
                         <div style="font-size:10px; color:rgba(255,255,255,0.8); text-shadow:0 1px 3px rgba(0,0,0,0.6);">${s.label}</div>
-                        <div style="font-size:15.5px; font-weight:800; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
+                        <div style="font-size:21px; font-weight:800; line-height:1.15; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
                     </div>
                 `).join('')}
             </div>
@@ -800,7 +857,7 @@ function renderTemplateCenter() {
                     ${stats.map(s => `
                         <div>
                             <div style="font-size:10px; color:rgba(255,255,255,0.8); text-shadow:0 1px 3px rgba(0,0,0,0.6);">${s.label}</div>
-                            <div style="font-size:15px; font-weight:800; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
+                            <div style="font-size:20px; font-weight:800; line-height:1.15; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
                         </div>
                     `).join('')}
                 </div>
@@ -833,7 +890,7 @@ function renderTemplateSplit() {
                     ${stats.map(s => `
                         <div>
                             <div style="font-size:10px; color:rgba(255,255,255,0.8); text-shadow:0 1px 3px rgba(0,0,0,0.6);">${s.label}</div>
-                            <div style="font-size:15px; font-weight:800; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
+                            <div style="font-size:21px; font-weight:800; line-height:1.15; color:#fff; text-shadow:0 1px 4px rgba(0,0,0,0.65);">${s.value}</div>
                         </div>
                     `).join('')}
                 </div>
@@ -864,7 +921,7 @@ function renderTemplateGlass() {
                 ${stats.map(s => `
                     <div>
                         <div style="font-size:9.5px; color:rgba(255,255,255,0.72);">${s.label}</div>
-                        <div style="font-size:14px; font-weight:800; color:#fff;">${s.value}</div>
+                        <div style="font-size:19px; font-weight:800; line-height:1.15; color:#fff;">${s.value}</div>
                     </div>
                 `).join('')}
             </div>

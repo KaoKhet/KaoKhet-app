@@ -129,6 +129,19 @@ function formatShortUserId(uid) {
     return `${str.slice(0, 8)}...${str.slice(-4)}`;
 }
 
+function resetLocalProfileCache() {
+    profileFullUserId = '';
+    profileCurrentDisplayName = '';
+    profileCurrentRole = 'user';
+    profileCurrentXp = 0;
+    profileCurrentLevel = 1;
+    profileCurrentPoints = 0;
+    profileAvatarType = 'preset';
+    profileAvatarPreset = '🏃';
+    profileAvatarUrl = '';
+    clearPendingAvatarPreview();
+}
+
 function syncGlobalProfileCache(patch = {}) {
     if (typeof currentProfile !== 'undefined' && currentProfile && typeof currentProfile === 'object') {
         Object.assign(currentProfile, patch);
@@ -138,6 +151,7 @@ function syncGlobalProfileCache(patch = {}) {
             Object.assign(window.currentProfile, patch);
         }
         window.kaokhetProfileState = {
+            ...(window.kaokhetProfileState || {}),
             userId: profileFullUserId,
             displayName: profileCurrentDisplayName,
             role: profileCurrentRole,
@@ -146,7 +160,8 @@ function syncGlobalProfileCache(patch = {}) {
             points: profileCurrentPoints,
             avatarType: profileAvatarType,
             avatarPreset: profileAvatarPreset,
-            avatarUrl: profileAvatarUrl
+            avatarUrl: profileAvatarUrl,
+            ...patch
         };
     }
 }
@@ -490,6 +505,9 @@ async function grantUserXpAndSync({ distanceMeters = 0, steps = 0, isCaptured = 
 
     if (nextState.level > prevLevel) {
         notifyProfile(`🎉 ยินดีด้วย! เลเวลอัปเป็น Lv.${nextState.level} (โล่เกียรติยศขั้น ${nextState.tier.tier}: ${nextState.tier.name})`);
+        if (typeof window !== 'undefined' && typeof window.syncLevelFrameNotifications === 'function') {
+            await window.syncLevelFrameNotifications({ currentLevel: nextState.level });
+        }
     } else {
         notifyProfile(`✨ ได้รับ +${earnedXp.toLocaleString()} XP`);
     }
@@ -510,7 +528,18 @@ function clearPendingAvatarPreview() {
     pendingAvatarBlob = null;
 }
 
-function getUserAvatarDisplayHtml({ avatarType = 'preset', avatarPreset = '🏃', avatarUrl = '', size = 40 } = {}) {
+function getUserAvatarDisplayHtml({ avatarType = 'preset', avatarPreset = '🏃', avatarUrl = '', size = 40, clanFrameSrc = undefined } = {}) {
+    if (typeof window !== 'undefined' && typeof window.userFrameRenderAvatarDisplayHtml === 'function') {
+        return window.userFrameRenderAvatarDisplayHtml({
+            avatarType,
+            avatarPreset,
+            avatarUrl,
+            size,
+            clanFrameSrc,
+            escapeHtml: escapeProfileHtml
+        });
+    }
+
     const px = Math.max(24, Number(size) || 40);
     const fontSize = Math.round(px * 0.52);
     const type = avatarType === 'upload' && avatarUrl ? 'upload' : 'preset';
@@ -535,6 +564,12 @@ function getUserAvatarDisplayHtml({ avatarType = 'preset', avatarPreset = '🏃'
   `;
 }
 
+function renderProfileClanFrameUi() {
+    if (typeof window !== 'undefined' && typeof window.renderUserProfileFrameOverlay === 'function') {
+        window.renderUserProfileFrameOverlay();
+    }
+}
+
 function renderProfileAvatarUi({ avatarType = 'preset', avatarPreset = '🏃', avatarUrl = '' } = {}) {
     const type = avatarType === 'upload' && avatarUrl ? 'upload' : 'preset';
     const safePreset = String(avatarPreset || '🏃').trim() || '🏃';
@@ -553,29 +588,31 @@ function renderProfileAvatarUi({ avatarType = 'preset', avatarPreset = '🏃', a
     const imgEl = document.getElementById('profile-avatar-img');
     const presetEl = document.getElementById('profile-avatar-preset');
 
-    if (!imgEl || !presetEl) return;
+    if (imgEl && presetEl) {
+        if (type === 'upload' && safeUrl) {
+            const cacheBustedUrl = safeUrl.includes('?')
+                ? `${safeUrl}&t=${Date.now()}`
+                : `${safeUrl}?t=${Date.now()}`;
 
-    if (type === 'upload' && safeUrl) {
-        const cacheBustedUrl = safeUrl.includes('?')
-            ? `${safeUrl}&t=${Date.now()}`
-            : `${safeUrl}?t=${Date.now()}`;
-
-        imgEl.onload = () => {
-            imgEl.style.display = 'block';
-            presetEl.style.display = 'none';
-        };
-        imgEl.onerror = () => {
+            imgEl.onload = () => {
+                imgEl.style.display = 'block';
+                presetEl.style.display = 'none';
+            };
+            imgEl.onerror = () => {
+                imgEl.style.display = 'none';
+                presetEl.textContent = safePreset;
+                presetEl.style.display = 'inline';
+            };
+            imgEl.src = cacheBustedUrl;
+        } else {
             imgEl.style.display = 'none';
+            imgEl.removeAttribute('src');
             presetEl.textContent = safePreset;
             presetEl.style.display = 'inline';
-        };
-        imgEl.src = cacheBustedUrl;
-    } else {
-        imgEl.style.display = 'none';
-        imgEl.removeAttribute('src');
-        presetEl.textContent = safePreset;
-        presetEl.style.display = 'inline';
+        }
     }
+
+    renderProfileClanFrameUi();
 }
 
 function compressAvatarImageToBlob(file, maxSize = AVATAR_CANVAS_SIZE, quality = AVATAR_JPEG_QUALITY) {
@@ -636,22 +673,120 @@ function compressAvatarImageToBlob(file, maxSize = AVATAR_CANVAS_SIZE, quality =
     });
 }
 
-async function openAvatarPickerModal() {
+// ==========================================
+// 🧩 ตัวช่วยอัปเดต UI ใน Modal แก้ไขโปรไฟล์
+// ==========================================
+function refreshAvatarModalPreviewUi(infoText = '') {
+    const circleEl = document.getElementById('avatar-modal-preview-circle');
+    const captionEl = document.getElementById('avatar-modal-preview-caption');
+    const infoEl = document.getElementById('avatar-compress-info');
+    const gridEl = document.getElementById('avatar-preset-grid');
+
+    if (circleEl) {
+        if (profileAvatarType === 'upload') {
+            const previewSrc = pendingAvatarPreviewUrl || profileAvatarUrl;
+            if (previewSrc) {
+                circleEl.innerHTML = `<img src="${escapeProfileHtml(previewSrc)}" alt="ตัวอย่าง" style="width:100%; height:100%; object-fit:cover;" />`;
+            } else {
+                circleEl.innerHTML = `<span>${escapeProfileHtml(profileAvatarPreset || '🏃')}</span>`;
+            }
+        } else {
+            circleEl.innerHTML = `<span>${escapeProfileHtml(profileAvatarPreset || '🏃')}</span>`;
+        }
+    }
+
+    if (captionEl) {
+        if (profileAvatarType === 'upload') {
+            captionEl.textContent = pendingAvatarBlob
+                ? 'ใช้รูปใหม่ที่อัปโหลด (รอการบันทึก)'
+                : 'ใช้รูปภาพที่อัปโหลด';
+        } else {
+            captionEl.textContent = `อวาตาร์สำเร็จรูป: ${profileAvatarPreset || '🏃'}`;
+        }
+    }
+
+    if (gridEl) {
+        gridEl.querySelectorAll('[data-preset]').forEach((btn) => {
+            const btnPreset = btn.getAttribute('data-preset');
+            const isActive = profileAvatarType === 'preset' && btnPreset === profileAvatarPreset;
+            btn.style.border = isActive ? '2px solid #16a34a' : '1px solid #e5e7eb';
+            btn.style.background = isActive ? '#dcfce7' : '#f9fafb';
+        });
+    }
+
+    if (infoEl && infoText) {
+        infoEl.textContent = infoText;
+    }
+}
+
+function selectPresetAvatarInModal(btnEl) {
+    const chosenPreset = btnEl?.getAttribute('data-preset') || btnEl?.textContent?.trim() || '🏃';
+    clearPendingAvatarPreview();
+    profileAvatarType = 'preset';
+    profileAvatarPreset = chosenPreset;
+    refreshAvatarModalPreviewUi(`เลือกอวาตาร์ "${chosenPreset}" แล้ว กดบันทึกเพื่อยืนยัน`);
+}
+
+async function handleAvatarFileSelected(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+
+    if (file.size > AVATAR_MAX_BYTES) {
+        notifyProfile('⚠️ ขนาดไฟล์ใหญ่เกิน 2 MB กรุณาเลือกรูปที่ขนาดเล็กกว่านี้ครับ');
+        if (event?.target) event.target.value = '';
+        return;
+    }
+
+    try {
+        refreshAvatarModalPreviewUi('กำลังบีบอัดรูปภาพ...');
+        const compressedBlob = await compressAvatarImageToBlob(file, AVATAR_CANVAS_SIZE, AVATAR_JPEG_QUALITY);
+        clearPendingAvatarPreview();
+        pendingAvatarBlob = compressedBlob;
+        pendingAvatarPreviewUrl = URL.createObjectURL(compressedBlob);
+        profileAvatarType = 'upload';
+
+        const kbSize = Math.max(1, Math.round(compressedBlob.size / 1024));
+        refreshAvatarModalPreviewUi(`พร้อมอัปโหลด (${AVATAR_CANVAS_SIZE}x${AVATAR_CANVAS_SIZE}px • ~${kbSize} KB)`);
+    } catch (err) {
+        notifyProfile('❌ ' + (err.message || 'ไม่สามารถประมวลผลรูปภาพได้'));
+        refreshAvatarModalPreviewUi('');
+    } finally {
+        if (event?.target) event.target.value = '';
+    }
+}
+
+function useExistingUploadedAvatarInModal() {
+    if (!profileAvatarUrl) {
+        notifyProfile('⚠️ ยังไม่มีรูปโปรไฟล์ที่อัปโหลดไว้ก่อนหน้าครับ');
+        return;
+    }
+    clearPendingAvatarPreview();
+    profileAvatarType = 'upload';
+    refreshAvatarModalPreviewUi('กลับไปใช้รูปโปรไฟล์เดิมที่บันทึกไว้');
+}
+
+// ==========================================
+// ✏️🖼️ Modal รวมแก้ไขชื่อที่แสดง + รูปโปรไฟล์/อวาตาร์
+// ==========================================
+let editorCurrentTab = 'all'; // 'all' | 'name' | 'avatar'
+
+async function openProfileEditorModal(focusTarget = 'all') {
     const user = await resolveProfileUser();
     if (!user || !user.id) {
-        notifyProfile('⚠️ กรุณาล็อกอินก่อนเปลี่ยนรูปโปรไฟล์ครับ');
+        notifyProfile('⚠️ กรุณาล็อกอินก่อนแก้ไขโปรไฟล์ครับ');
         return;
     }
 
     await loadProfileModuleData();
     clearPendingAvatarPreview();
+    editorCurrentTab = focusTarget === 'name' ? 'name' : focusTarget === 'avatar' ? 'avatar' : 'all';
 
     const modal = ensureProfileModalOverlay();
     const presetButtonsHtml = PRESET_AVATARS.map((emoji) => {
         const isSelected = profileAvatarType === 'preset' && profileAvatarPreset === emoji;
         return `
       <button type="button" data-preset="${escapeProfileHtml(emoji)}" onclick="selectPresetAvatarInModal(this)"
-        style="height:44px; border-radius:12px; border:${isSelected ? '2px solid #16a34a' : '1px solid #e5e7eb'}; background:${isSelected ? '#dcfce7' : '#f9fafb'}; font-size:22px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+        style="height:42px; border-radius:12px; border:${isSelected ? '2px solid #16a34a' : '1px solid #e5e7eb'}; background:${isSelected ? '#dcfce7' : '#f9fafb'}; font-size:21px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
         ${escapeProfileHtml(emoji)}
       </button>
     `;
@@ -660,56 +795,68 @@ async function openAvatarPickerModal() {
     const hasUploadedPhoto = Boolean(profileAvatarUrl);
 
     modal.innerHTML = `
-    <div style="background:#fff; width:100%; max-width:400px; max-height:90vh; overflow-y:auto; border-radius:22px; padding:20px; box-shadow:0 14px 34px rgba(0,0,0,0.25);">
+    <div style="background:#fff; width:100%; max-width:410px; max-height:92vh; overflow-y:auto; border-radius:22px; padding:20px; box-shadow:0 16px 38px rgba(0,0,0,0.28); color:#0f172a;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="margin:0; font-size:16px; font-weight:800; color:#111827;">🖼️ ตั้งค่ารูปโปรไฟล์ / อวาตาร์</h3>
+        <h3 style="margin:0; font-size:16px; font-weight:800; color:#111827;">✏️ แก้ไขโปรไฟล์ผู้ใช้งาน</h3>
         <button type="button" onclick="clearPendingAvatarPreview(); closeProfileModal();"
           style="background:#f3f4f6; border:none; width:30px; height:30px; border-radius:50%; font-size:15px; font-weight:700; color:#4b5563; cursor:pointer;">✕</button>
       </div>
 
-      <div style="display:flex; align-items:center; gap:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:16px; padding:12px; margin-bottom:14px;">
-        <div id="avatar-modal-preview-circle"
-          style="width:62px; height:62px; border-radius:50%; background:#dcfce7; color:#15803d; border:2px solid #16a34a; display:flex; align-items:center; justify-content:center; font-size:30px; overflow:hidden; flex-shrink:0;">
-          ${profileAvatarType === 'upload' && profileAvatarUrl
+      <!-- ส่วนที่ 1: แก้ไขชื่อที่แสดง -->
+      <div id="editor-section-name" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:16px; padding:12px 14px; margin-bottom:14px;">
+        <label for="input-edit-display-name" style="display:block; font-size:12px; font-weight:800; color:#1e293b; margin-bottom:6px;">
+          🏷️ ชื่อที่แสดงในแอป (สูงสุด 40 ตัวอักษร)
+        </label>
+        <input id="input-edit-display-name" type="text" maxlength="40"
+          value="${escapeProfileHtml(profileCurrentDisplayName)}"
+          placeholder="กรอกชื่อเล่นหรือชื่อที่ต้องการแสดง"
+          style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:12px; font-size:14px; background:#fff; color:#0f172a;" />
+      </div>
+
+      <!-- ส่วนที่ 2: รูปโปรไฟล์ / อวาตาร์ -->
+      <div id="editor-section-avatar" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:16px; padding:12px 14px; margin-bottom:16px;">
+        <div style="font-size:12px; font-weight:800; color:#1e293b; margin-bottom:8px;">🖼️ รูปโปรไฟล์ / อวาตาร์</div>
+
+        <div style="display:flex; align-items:center; gap:12px; background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:10px; margin-bottom:10px;">
+          <div id="avatar-modal-preview-circle"
+            style="width:58px; height:58px; border-radius:50%; background:#dcfce7; color:#15803d; border:2px solid #16a34a; display:flex; align-items:center; justify-content:center; font-size:28px; overflow:hidden; flex-shrink:0;">
+            ${profileAvatarType === 'upload' && profileAvatarUrl
             ? `<img src="${escapeProfileHtml(profileAvatarUrl)}" alt="ตัวอย่าง" style="width:100%; height:100%; object-fit:cover;" />`
             : `<span>${escapeProfileHtml(profileAvatarPreset || '🏃')}</span>`
         }
-        </div>
-        <div style="flex:1; min-width:0;">
-          <div id="avatar-modal-preview-caption" style="font-size:13px; font-weight:700; color:#0f172a;">
-            ${profileAvatarType === 'upload' && profileAvatarUrl
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div id="avatar-modal-preview-caption" style="font-size:12.5px; font-weight:700; color:#0f172a;">
+              ${profileAvatarType === 'upload' && profileAvatarUrl
             ? 'ใช้รูปภาพที่อัปโหลด'
             : `อวาตาร์สำเร็จรูป: ${escapeProfileHtml(profileAvatarPreset || '🏃')}`
         }
-          </div>
-          <div style="font-size:11px; color:#64748b; margin-top:2px;">
-            ระบบจะย่อและบีบอัดรูปอัตโนมัติก่อนอัปโหลด (สูงสุด 2 MB)
+            </div>
+            <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
+              ย่อและบีบอัดรูปอัตโนมัติ (สูงสุด 2 MB)
+            </div>
           </div>
         </div>
-      </div>
 
-      <div style="margin-bottom:14px;">
         <input id="avatar-upload-file-input" type="file" accept="image/jpeg,image/png,image/webp"
           style="display:none;" onchange="handleAvatarFileSelected(event)" />
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
           <button type="button" onclick="document.getElementById('avatar-upload-file-input').click()"
-            style="flex:1; padding:10px 12px; border-radius:12px; border:1px dashed #16a34a; background:#f0fdf4; color:#15803d; font-size:12.5px; font-weight:700; cursor:pointer;">
+            style="flex:1; padding:9px 12px; border-radius:11px; border:1px dashed #16a34a; background:#f0fdf4; color:#15803d; font-size:12px; font-weight:700; cursor:pointer;">
             📤 เลือกรูป / ถ่ายรูปโปรไฟล์
           </button>
           ${hasUploadedPhoto
             ? `<button type="button" onclick="useExistingUploadedAvatarInModal()"
-                  style="padding:10px 12px; border-radius:12px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:12px; font-weight:700; cursor:pointer;">
+                  style="padding:9px 11px; border-radius:11px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:11.5px; font-weight:700; cursor:pointer;">
                   ใช้รูปเดิม
                 </button>`
             : ''
         }
         </div>
-        <div id="avatar-compress-info" style="font-size:11px; color:#64748b; margin-top:6px;"></div>
-      </div>
+        <div id="avatar-compress-info" style="font-size:11px; color:#64748b; margin-bottom:8px;"></div>
 
-      <div style="margin-bottom:16px;">
-        <div style="font-size:12px; font-weight:700; color:#374151; margin-bottom:8px;">✨ หรือเลือกอวาตาร์สำเร็จรูป</div>
-        <div id="avatar-preset-grid" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:8px;">
+        <div style="font-size:11.5px; font-weight:700; color:#374151; margin-bottom:6px;">✨ หรือเลือกอวาตาร์สำเร็จรูป</div>
+        <div id="avatar-preset-grid" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:6px;">
           ${presetButtonsHtml}
         </div>
       </div>
@@ -719,110 +866,55 @@ async function openAvatarPickerModal() {
           style="padding:10px 14px; border-radius:12px; border:1px solid #e5e7eb; background:#fff; color:#374155; font-size:12.5px; font-weight:700; cursor:pointer;">
           ยกเลิก
         </button>
-        <button type="button" id="btn-save-avatar-choice" onclick="saveAvatarChoice()"
-          style="padding:10px 18px; border-radius:12px; border:none; background:#16a34a; color:#fff; font-size:12.5px; font-weight:800; cursor:pointer;">
-          บันทึกรูปโปรไฟล์
+        <button type="button" id="btn-save-profile-editor" onclick="saveProfileEditorChanges()"
+          style="padding:10px 18px; border-radius:12px; border:none; background:linear-gradient(135deg,#16a34a,#15803d); color:#fff; font-size:12.5px; font-weight:800; cursor:pointer; box-shadow:0 4px 12px rgba(22,163,74,0.28);">
+          บันทึกการเปลี่ยนแปลง
         </button>
       </div>
     </div>
   `;
     modal.style.display = 'flex';
-}
 
-function updateAvatarModalPreview({ mode, preset, previewUrl }) {
-    const circle = document.getElementById('avatar-modal-preview-circle');
-    const caption = document.getElementById('avatar-modal-preview-caption');
-    if (!circle || !caption) return;
-
-    if (mode === 'upload' && previewUrl) {
-        circle.innerHTML = `<img src="${escapeProfileHtml(previewUrl)}" alt="ตัวอย่าง" style="width:100%; height:100%; object-fit:cover;" />`;
-        caption.textContent = 'ใช้รูปภาพที่อัปโหลด';
-    } else {
-        const em = preset || '🏃';
-        circle.innerHTML = `<span>${escapeProfileHtml(em)}</span>`;
-        caption.textContent = `อวาตาร์สำเร็จรูป: ${em}`;
+    if (editorCurrentTab === 'name') {
+        const nameInput = document.getElementById('input-edit-display-name');
+        if (nameInput) {
+            setTimeout(() => {
+                nameInput.focus();
+                nameInput.select();
+            }, 40);
+        }
+    } else if (editorCurrentTab === 'avatar') {
+        const avatarSec = document.getElementById('editor-section-avatar');
+        if (avatarSec) {
+            setTimeout(() => avatarSec.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 40);
+        }
     }
 }
 
-function highlightPresetButton(selectedEmoji) {
-    const grid = document.getElementById('avatar-preset-grid');
-    if (!grid) return;
-    grid.querySelectorAll('button[data-preset]').forEach((btn) => {
-        const active = btn.dataset.preset === selectedEmoji;
-        btn.style.border = active ? '2px solid #16a34a' : '1px solid #e5e7eb';
-        btn.style.background = active ? '#dcfce7' : '#f9fafb';
-    });
+async function openAvatarPickerModal() {
+    return openProfileEditorModal('avatar');
 }
 
-function selectPresetAvatarInModal(btnEl) {
-    const emoji = btnEl?.dataset?.preset || '🏃';
-    clearPendingAvatarPreview();
-    profileAvatarType = 'preset';
-    profileAvatarPreset = emoji;
-
-    const infoEl = document.getElementById('avatar-compress-info');
-    if (infoEl) infoEl.textContent = '';
-
-    highlightPresetButton(emoji);
-    updateAvatarModalPreview({ mode: 'preset', preset: emoji });
+async function openEditDisplayNameModal() {
+    return openProfileEditorModal('name');
 }
 
-function useExistingUploadedAvatarInModal() {
-    if (!profileAvatarUrl) return;
-    clearPendingAvatarPreview();
-    profileAvatarType = 'upload';
-    highlightPresetButton('');
-    updateAvatarModalPreview({ mode: 'upload', previewUrl: profileAvatarUrl });
-}
-
-async function handleAvatarFileSelected(event) {
-    const file = event?.target?.files?.[0];
-    if (!file) return;
-
-    const infoEl = document.getElementById('avatar-compress-info');
-    try {
-        if (infoEl) infoEl.textContent = '⏳ กำลังบีบอัดรูปภาพ...';
-        const compressedBlob = await compressAvatarImageToBlob(
-            file,
-            AVATAR_CANVAS_SIZE,
-            AVATAR_JPEG_QUALITY
-        );
-
-        if (compressedBlob.size > AVATAR_MAX_BYTES) {
-            throw new Error('ขนาดรูปหลังบีบอัดยังเกิน 2 MB กรุณาเลือกรูปอื่นครับ');
-        }
-
-        clearPendingAvatarPreview();
-        pendingAvatarBlob = compressedBlob;
-        pendingAvatarPreviewUrl = URL.createObjectURL(compressedBlob);
-        profileAvatarType = 'upload';
-
-        highlightPresetButton('');
-        updateAvatarModalPreview({ mode: 'upload', previewUrl: pendingAvatarPreviewUrl });
-
-        if (infoEl) {
-            const origKb = Math.max(1, Math.round(file.size / 1024));
-            const compKb = Math.max(1, Math.round(compressedBlob.size / 1024));
-            infoEl.textContent = `✅ บีบอัดแล้ว: ${origKb} KB → ${compKb} KB (${AVATAR_CANVAS_SIZE}×${AVATAR_CANVAS_SIZE} px)`;
-        }
-    } catch (err) {
-        console.error('Avatar compression error:', err);
-        if (infoEl) infoEl.textContent = '';
-        notifyProfile('⚠️ ' + (err.message || 'ไม่สามารถประมวลผลรูปภาพได้'));
-    } finally {
-        event.target.value = '';
-    }
-}
-
-async function saveAvatarChoice() {
+async function saveProfileEditorChanges() {
     if (isProfileSaving) return;
 
-    const saveBtn = document.getElementById('btn-save-avatar-choice');
+    const nameInput = document.getElementById('input-edit-display-name');
+    const saveBtn = document.getElementById('btn-save-profile-editor');
+    const nextName = (nameInput?.value ?? profileCurrentDisplayName).trim();
+
+    if (!nextName) {
+        notifyProfile('⚠️ กรุณากรอกชื่อที่แสดงก่อนครับ');
+        return;
+    }
+
     const user = await resolveProfileUser();
     const client = getProfileClient();
-
     if (!user || !user.id) {
-        notifyProfile('⚠️ กรุณาล็อกอินก่อนเปลี่ยนรูปโปรไฟล์ครับ');
+        notifyProfile('⚠️ กรุณาล็อกอินก่อนบันทึกโปรไฟล์ครับ');
         return;
     }
 
@@ -842,7 +934,6 @@ async function saveAvatarChoice() {
                 if (!client || !client.storage) {
                     throw new Error('ไม่พบระบบจัดเก็บไฟล์ Supabase Storage');
                 }
-
                 const filePath = `${user.id}/avatar.jpg`;
                 const { error: uploadError } = await client.storage
                     .from(AVATAR_BUCKET_NAME)
@@ -850,13 +941,11 @@ async function saveAvatarChoice() {
                         contentType: 'image/jpeg',
                         upsert: true
                     });
-
                 if (uploadError) throw uploadError;
 
                 const { data: pubData } = client.storage
                     .from(AVATAR_BUCKET_NAME)
                     .getPublicUrl(filePath);
-
                 if (!pubData?.publicUrl) {
                     throw new Error('ไม่สามารถสร้างลิงก์รูปโปรไฟล์ได้');
                 }
@@ -873,15 +962,19 @@ async function saveAvatarChoice() {
                 .upsert(
                     {
                         id: user.id,
+                        display_name: nextName,
                         avatar_type: nextType,
                         avatar_preset: nextPreset,
                         avatar_url: nextUrl
                     },
                     { onConflict: 'id' }
                 );
-
             if (dbError) throw dbError;
         }
+
+        profileCurrentDisplayName = nextName;
+        const nameEl = document.getElementById('profile-email-display');
+        if (nameEl) nameEl.textContent = nextName;
 
         renderProfileAvatarUi({
             avatarType: nextType,
@@ -889,17 +982,18 @@ async function saveAvatarChoice() {
             avatarUrl: nextUrl || ''
         });
 
+        syncGlobalProfileCache({ display_name: nextName });
         clearPendingAvatarPreview();
         closeProfileModal();
-        notifyProfile('✅ บันทึกรูปโปรไฟล์เรียบร้อยแล้ว');
+        notifyProfile('✅ บันทึกข้อมูลโปรไฟล์เรียบร้อยแล้ว');
     } catch (err) {
-        console.error('Error saving avatar:', err);
-        notifyProfile('❌ บันทึกรูปโปรไฟล์ไม่สำเร็จ: ' + (err.message || 'เกิดข้อผิดพลาด'));
+        console.error('Error saving profile editor changes:', err);
+        notifyProfile('❌ บันทึกไม่สำเร็จ: ' + (err.message || 'เกิดข้อผิดพลาด'));
     } finally {
         isProfileSaving = false;
         if (saveBtn) {
             saveBtn.disabled = false;
-            saveBtn.textContent = 'บันทึกรูปโปรไฟล์';
+            saveBtn.textContent = 'บันทึกการเปลี่ยนแปลง';
         }
     }
 }
@@ -948,11 +1042,19 @@ function renderProfileRoleUi(roleValue) {
         }
     }
 
-    const merchantMenuRow = document.querySelector('[onclick*="openMerchantRequestModal"]');
+    const merchantMenuRow =
+        document.querySelector('[data-menu-action="merchant-request"]') ||
+        document.querySelector('[onclick*="openMerchantRequestModal"]');
     if (merchantMenuRow) {
-        const titleDiv = merchantMenuRow.querySelector('div > div:first-child');
-        const subDiv = merchantMenuRow.querySelector('div > div:nth-child(2)');
-        const actionSpan = merchantMenuRow.lastElementChild;
+        const titleDiv =
+            merchantMenuRow.querySelector('.menu-title') ||
+            merchantMenuRow.querySelector('div > div:first-child');
+        const subDiv =
+            merchantMenuRow.querySelector('.menu-sub') ||
+            merchantMenuRow.querySelector('div > div:nth-child(2)');
+        const actionSpan =
+            merchantMenuRow.querySelector('.menu-action-pill') ||
+            merchantMenuRow.lastElementChild;
 
         if (isMerchant) {
             if (titleDiv) titleDiv.textContent = 'สถานะผู้ประกอบการ / ติดต่อทีมงาน';
@@ -1004,14 +1106,17 @@ async function loadProfileModuleData() {
     const ptsEl = document.getElementById('user-points-val');
 
     if (!user || !user.id) {
-        profileFullUserId = '';
-        profileCurrentPoints = 0;
+        resetLocalProfileCache();
         if (uidEl) uidEl.textContent = 'ID: ยังไม่ได้ล็อกอิน';
         if (ptsEl) ptsEl.textContent = '0 Points';
         renderProfileAvatarUi({ avatarType: 'preset', avatarPreset: '🏃', avatarUrl: '' });
         renderProfileRoleUi('user');
         renderUserLevelAndRankUi(0);
         syncGlobalProfileCache({ id: null, points: 0 });
+        ensureProfileFrameInventoryButton();
+        if (typeof window !== 'undefined' && typeof window.syncUserFrameModuleState === 'function') {
+            await window.syncUserFrameModuleState();
+        }
         return;
     }
 
@@ -1086,6 +1191,16 @@ async function loadProfileModuleData() {
         display_name: profileCurrentDisplayName,
         points: profileCurrentPoints
     });
+
+    ensureProfileFrameInventoryButton();
+
+    if (typeof window !== 'undefined' && typeof window.syncUserFrameModuleState === 'function') {
+        await window.syncUserFrameModuleState();
+    }
+
+    if (typeof window !== 'undefined' && typeof window.syncLevelFrameNotifications === 'function') {
+        await window.syncLevelFrameNotifications({ currentLevel: profileCurrentLevel });
+    }
 }
 
 async function copyCurrentUserId() {
@@ -1151,34 +1266,12 @@ function closeProfileModal() {
 // ==========================================
 // ✏️ Modal แก้ไขชื่อที่แสดงผล (display_name)
 // ==========================================
-async function openEditDisplayNameModal() {
-    await loadProfileModuleData();
-    const modal = ensureProfileModalOverlay();
-
-    modal.innerHTML = `
-    <div style="background:#fff; width:100%; max-width:380px; border-radius:20px; padding:20px; box-shadow:0 12px 30px rgba(0,0,0,0.2);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 style="margin:0; font-size:16px; color:#111827;">✏️ แก้ไขชื่อที่แสดง</h3>
-        <button type="button" onclick="closeProfileModal()" style="background:none; border:none; font-size:18px; color:#6b7280; cursor:pointer;">✕</button>
-      </div>
-      <p style="margin:0 0 12px 0; font-size:12px; color:#6b7280;">ตั้งชื่อเล่นหรือชื่อที่อยากให้แสดงในแอป แทนการใช้อีเมล</p>
-      <input id="input-edit-display-name" type="text" maxlength="40" value="${escapeProfileHtml(profileCurrentDisplayName)}"
-        placeholder="กรอกชื่อที่ต้องการแสดง"
-        style="width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #d1d5db; border-radius:12px; font-size:14px; margin-bottom:14px;" />
-      <div style="display:flex; gap:10px; justify-content:flex-end;">
-        <button type="button" onclick="closeProfileModal()" style="padding:9px 14px; border-radius:10px; border:1px solid #e5e7eb; background:#fff; color:#374151; font-weight:600; cursor:pointer;">ยกเลิก</button>
-        <button type="button" id="btn-save-display-name" onclick="saveDisplayName()" style="padding:9px 16px; border-radius:10px; border:none; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">บันทึกชื่อ</button>
-      </div>
-    </div>
-  `;
-    modal.style.display = 'flex';
-}
-
 async function saveDisplayName() {
     if (isProfileSaving) return;
 
     const input = document.getElementById('input-edit-display-name');
     const saveBtn = document.getElementById('btn-save-display-name');
+
     const nextName = (input?.value || '').trim();
 
     if (!nextName) {
@@ -1421,6 +1514,34 @@ async function submitMerchantRequest() {
 }
 
 // ==========================================
+// 🎒 จุดเชื่อมกระเป๋าไอเทมส่วนตัว / กรอบโปรไฟล์ (ส่งต่อให้ userFrameModule.js)
+// ==========================================
+async function loadPersonalInventoryState() {
+    if (typeof window !== 'undefined' && typeof window.syncUserFrameModuleState === 'function') {
+        return window.syncUserFrameModuleState();
+    }
+    return { catalog: [], inventoryMap: new Map(), equippedFrameId: null };
+}
+
+async function openPersonalInventoryModal() {
+    if (typeof window !== 'undefined' && typeof window.openUserFrameInventoryModal === 'function') {
+        return window.openUserFrameInventoryModal();
+    }
+    notifyProfile('🎒 กำลังเตรียมระบบกระเป๋าไอเทมส่วนตัว...');
+}
+
+function ensureProfileFrameInventoryButton() {
+    if (document.getElementById('btn-open-personal-frame-bag')) return;
+
+    const anchorEl =
+        document.getElementById('profile-rank-badge')?.parentElement ||
+        document.getElementById('profile-xp-display')?.parentElement ||
+        document.getElementById('profile-email-display')?.parentElement;
+
+    if (!anchorEl) return;
+}
+
+// ==========================================
 // 🚀 Event Listeners, Auth Sync & Fallback Modals
 // ==========================================
 function attachProfileAuthListener() {
@@ -1435,6 +1556,9 @@ function attachProfileAuthListener() {
         }
         if (typeof window !== 'undefined') {
             window.currentUser = session?.user || null;
+        }
+        if (!session?.user) {
+            resetLocalProfileCache();
         }
         loadProfileModuleData();
     });
@@ -1457,10 +1581,26 @@ document.addEventListener('click', (e) => {
 
 if (typeof window !== 'undefined') {
     window.loadProfileModuleData = loadProfileModuleData;
+    window.openProfileEditorModal = openProfileEditorModal;
     window.openAvatarPickerModal = openAvatarPickerModal;
+    window.openEditDisplayNameModal = openEditDisplayNameModal;
+    window.selectPresetAvatarInModal = selectPresetAvatarInModal;
+    window.handleAvatarFileSelected = handleAvatarFileSelected;
+    window.useExistingUploadedAvatarInModal = useExistingUploadedAvatarInModal;
+    window.saveProfileEditorChanges = saveProfileEditorChanges;
+    window.saveDisplayName = saveDisplayName;
+    window.openMerchantRequestModal = openMerchantRequestModal;
+    window.copyMerchantRequestSummary = copyMerchantRequestSummary;
+    window.submitMerchantRequest = submitMerchantRequest;
+    window.copyCurrentUserId = copyCurrentUserId;
+    window.closeProfileModal = closeProfileModal;
     window.grantUserXpAndSync = grantUserXpAndSync;
     window.getUserAvatarDisplayHtml = getUserAvatarDisplayHtml;
     window.renderHonorShieldBadge = renderHonorShieldBadge;
+    window.renderProfileClanFrameUi = renderProfileClanFrameUi;
+    window.loadPersonalInventoryState = loadPersonalInventoryState;
+    window.openPersonalInventoryModal = openPersonalInventoryModal;
+    window.ensureProfileFrameInventoryButton = ensureProfileFrameInventoryButton;
 
     if (typeof window.openPrivacyZoneModal !== 'function') {
         window.openPrivacyZoneModal = function () {

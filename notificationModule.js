@@ -4,7 +4,7 @@
 
 let notificationRealtimeChannel = null;
 let cachedUserNotifications = [];
-let currentNotifFilter = 'all'; // 'all' | 'territory' | 'social' | 'reward' | 'system'
+let currentNotifFilter = 'all'; // 'all' | 'appeal' | 'territory' | 'social' | 'reward' | 'system'
 let selectedNotifId = null;
 
 function getNotifClient() {
@@ -283,6 +283,7 @@ async function createAppNotification({
     const resolvedTargetId = targetUserId || await resolveActiveNotifUserId();
     const cleanTitle = String(title || '').trim();
     const cleanMessage = String(message || '').trim();
+    const cleanDedupeKey = dedupeKey ? String(dedupeKey).trim() : null;
 
     if (!client || !resolvedTargetId || (!cleanTitle && !cleanMessage)) {
         return { ok: false, skipped: true, reason: 'missing_client_or_payload' };
@@ -301,21 +302,24 @@ async function createAppNotification({
     }
 
     try {
-        if (dedupeKey) {
+        if (cleanDedupeKey) {
             const windowMs = Math.max(1, Number(dedupeWindowMinutes) || 30) * 60 * 1000;
             const sinceIso = new Date(Date.now() - windowMs).toISOString();
             const { data: existingRows, error: checkErr } = await client
                 .from('notifications')
-                .select('id, title, message, created_at')
+                .select('id, title, message, dedupe_key, created_at')
                 .eq('user_id', resolvedTargetId)
                 .gte('created_at', sinceIso)
                 .order('created_at', { ascending: false })
-                .limit(15);
+                .limit(20);
 
             if (!checkErr && Array.isArray(existingRows)) {
                 const duplicated = existingRows.some((row) => {
+                    if (row?.dedupe_key && String(row.dedupe_key) === cleanDedupeKey) {
+                        return true;
+                    }
                     const hay = `${row?.title || ''} ${row?.message || ''}`;
-                    return hay.includes(String(dedupeKey));
+                    return hay.includes(cleanDedupeKey);
                 });
                 if (duplicated) {
                     return { ok: true, skipped: true, reason: 'duplicate_within_window' };
@@ -327,6 +331,7 @@ async function createAppNotification({
             user_id: resolvedTargetId,
             title: cleanTitle || 'แจ้งเตือนระบบ',
             message: formattedMessage,
+            dedupe_key: cleanDedupeKey,
             is_read: false
         };
 
@@ -336,7 +341,13 @@ async function createAppNotification({
             .select()
             .single();
 
-        if (insertErr) throw insertErr;
+        if (insertErr) {
+            // หากชน Unique Index ของ dedupe_key ให้ถือว่าข้ามรายการซ้ำอย่างปลอดภัย
+            if (insertErr.code === '23505') {
+                return { ok: true, skipped: true, reason: 'duplicate_unique_index' };
+            }
+            throw insertErr;
+        }
 
         const currentActiveId = await resolveActiveNotifUserId();
         if (currentActiveId && String(currentActiveId) === String(resolvedTargetId)) {
@@ -419,6 +430,15 @@ async function notifyClanOrRaidEvent({
 function classifyNotificationCategory(notif) {
     const text = `${notif?.title || ''} ${notif?.message || ''}`.toLowerCase();
     if (
+        text.includes('อุทธรณ์') ||
+        text.includes('ไม่ผ่านเกณฑ์') ||
+        text.includes('พบความผิดปกติ') ||
+        text.includes('journey_id:') ||
+        text.includes('anti_cheat_log_id:')
+    ) {
+        return 'appeal';
+    }
+    if (
         text.includes('ยึดพื้นที่') ||
         text.includes('รุกราน') ||
         text.includes('อาณาเขต') ||
@@ -450,6 +470,9 @@ function classifyNotificationCategory(notif) {
 
 function getNotificationEventBadge(notif) {
     const cat = classifyNotificationCategory(notif);
+    if (cat === 'appeal') {
+        return { label: '📝 อุทธรณ์ทริป', bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+    }
     if (cat === 'territory') {
         return { label: '⚔️ พื้นที่', bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
     }
@@ -457,7 +480,7 @@ function getNotificationEventBadge(notif) {
         return { label: '👥 เพื่อน & สิทธิ์', bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
     }
     if (cat === 'reward') {
-        return { label: '🎁 รางวัล', bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+        return { label: '🎁 รางวัล', bg: '#fefce8', color: '#a16207', border: '#fef08a' };
     }
     return { label: '🛡️ ระบบ/แคลน', bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
 }
@@ -473,7 +496,15 @@ function parseNotificationDetails(notif) {
         ? { lat: Number(coordMatch[1]), lng: Number(coordMatch[2]) }
         : null;
 
-    let cleanText = rawMsg;
+    const journeyMatch = rawMsg.match(/JOURNEY_ID:([0-9a-fA-F-]{36})/i);
+    const logMatch = rawMsg.match(/ANTI_CHEAT_LOG_ID:([0-9a-fA-F-]{36})/i);
+    const journeyId = journeyMatch ? journeyMatch[1] : null;
+    const antiCheatLogId = logMatch ? logMatch[1] : null;
+
+    let cleanText = rawMsg
+        .replace(/JOURNEY_ID:[0-9a-fA-F-]{36}/gi, '')
+        .replace(/ANTI_CHEAT_LOG_ID:[0-9a-fA-F-]{36}/gi, '');
+
     if (proofUrl) {
         cleanText = cleanText
             .replace(proofUrl, '')
@@ -482,13 +513,19 @@ function parseNotificationDetails(notif) {
             .replace(/\|\s*ลิงก์\s*:\s*/g, '')
             .trim();
     }
-    cleanText = cleanText.replace(/\|\s*\|/g, '|').replace(/\|\s*$/g, '').trim();
+    cleanText = cleanText
+        .replace(/\|\s*\|/g, '|')
+        .replace(/^\s*\|\s*|\s*\|\s*$/gm, '')
+        .replace(/\n{2,}/g, '\n')
+        .trim();
 
     return {
         cleanText,
         proofUrl,
         claimCode,
         coords,
+        journeyId,
+        antiCheatLogId,
         category: classifyNotificationCategory(notif)
     };
 }
@@ -513,7 +550,7 @@ function focusMapFromNotificationCoords(lat, lng) {
 }
 
 function setNotificationFilter(filterKey) {
-    const valid = ['all', 'territory', 'social', 'reward', 'system'];
+    const valid = ['all', 'appeal', 'territory', 'social', 'reward', 'system'];
     currentNotifFilter = valid.includes(filterKey) ? filterKey : 'all';
     selectedNotifId = null;
     renderNotificationsInbox();
@@ -655,6 +692,10 @@ function renderNotificationsInbox() {
                 <button type="button" onclick="setNotificationFilter('system')"
                     style="${pillStyle('system')} padding:5px 11px; border-radius:999px; font-size:11px; cursor:pointer; white-space:nowrap;">
                     🛡️ ระบบ / แคลน
+                </button>
+                <button type="button" onclick="setNotificationFilter('appeal')"
+                    style="${pillStyle('appeal')} padding:5px 11px; border-radius:999px; font-size:11px; cursor:pointer; white-space:nowrap;">
+                    📝 อุทธรณ์ทริป
                 </button>
             </div>
         </div>
@@ -810,6 +851,10 @@ function renderNotificationDetailView(container, notif) {
                         </a>
                     </div>
                 ` : ''}
+
+                ${buildFrameClaimActionHtml(notif, parsed)}
+
+                ${buildJourneyAppealActionHtml(notif, parsed)}
             </div>
         </div>
     `;
@@ -947,7 +992,481 @@ async function markAllNotificationsAsRead() {
     }
 }
 
+// ============================================================================
+// 🎖️ ระบบจดหมายแจ้งสิทธิ์กรอบตามขั้นเลเวล & กดรับเข้ากระเป๋าส่วนตัว
+// ============================================================================
+const LEVEL_FRAME_MILESTONES = [
+    { tier: 1, minLevel: 1, frameId: 'user-frame-tier-1', label: 'กรอบขั้น 1 (Lv.1+)' },
+    { tier: 2, minLevel: 6, frameId: 'user-frame-tier-2', label: 'กรอบขั้น 2 (Lv.6+)' },
+    { tier: 3, minLevel: 13, frameId: 'user-frame-tier-3', label: 'กรอบขั้น 3 (Lv.13+)' },
+    { tier: 4, minLevel: 23, frameId: 'user-frame-tier-4', label: 'กรอบขั้น 4 (Lv.23+)' },
+    { tier: 5, minLevel: 35, frameId: 'user-frame-tier-5', label: 'กรอบขั้น 5 (Lv.35+)' },
+    { tier: 6, minLevel: 45, frameId: 'user-frame-tier-6', label: 'กรอบขั้น 6 (Lv.45+)' }
+];
+
+function extractFrameIdFromNotification(notif, parsed) {
+    const raw = `${notif?.title || ''} ${notif?.message || ''} ${parsed?.cleanText || ''}`;
+    const match = raw.match(/(?:FRAME_ID|กรอบรหัส)\s*:\s*([a-zA-Z0-9_-]+)/i);
+    if (match && match[1]) return match[1].trim();
+
+    const tierMatch = raw.match(/ขั้น\s*([1-6])/);
+    if (tierMatch && tierMatch[1]) {
+        const found = LEVEL_FRAME_MILESTONES.find((m) => String(m.tier) === String(tierMatch[1]));
+        if (found) return found.frameId;
+    }
+    return null;
+}
+
+function buildFrameClaimActionHtml(notif, parsed) {
+    const frameId = extractFrameIdFromNotification(notif, parsed);
+    if (!frameId) return '';
+
+    const claimedKey = `kaokhet_frame_claimed_${notif?.id || frameId}`;
+    const alreadyClaimed = localStorage.getItem(claimedKey) === 'true';
+
+    if (alreadyClaimed) {
+        return `
+            <div style="margin-top:12px; padding:10px 12px; border-radius:12px; background:#ecfdf5; border:1px solid #a7f3d0; color:#047857; font-size:12px; font-weight:700; text-align:center;">
+                ✅ รับกรอบเข้ากระเป๋าส่วนตัวแล้ว (${escapeNotifHtml(frameId)})
+            </div>
+        `;
+    }
+
+    return `
+        <button type="button" onclick="claimFrameFromNotification('${escapeNotifHtml(notif.id)}', '${escapeNotifHtml(frameId)}')"
+            style="margin-top:12px; width:100%; background:#0f766e; color:#ffffff; border:none; padding:10px 14px; border-radius:12px; font-size:12.5px; font-weight:800; cursor:pointer;">
+            🎁 กดรับกรอบเข้ากระเป๋าส่วนตัว (อายุ 30 วัน)
+        </button>
+    `;
+}
+
+async function claimFrameFromNotification(notifId, frameId) {
+    const client = getNotifClient();
+    const userId = await resolveActiveNotifUserId();
+    if (!client || !userId || !frameId) {
+        if (typeof showToast === 'function') showToast('⚠️ กรุณาล็อกอินก่อนรับกรอบครับ');
+        return;
+    }
+
+    try {
+        const expiresAtIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const { error: upsertErr } = await client
+            .from('user_personal_frames')
+            .upsert(
+                {
+                    user_id: userId,
+                    frame_id: frameId,
+                    expires_at: expiresAtIso,
+                    acquired_from: 'level_mail'
+                },
+                { onConflict: 'user_id,frame_id' }
+            );
+
+        if (upsertErr) throw upsertErr;
+
+        localStorage.setItem(`kaokhet_frame_claimed_${notifId || frameId}`, 'true');
+
+        if (notifId) {
+            await client
+                .from('notifications')
+                .update({ is_read: true })
+                .eq('id', notifId)
+                .eq('user_id', userId);
+        }
+
+        if (typeof window.syncUserFrameModuleState === 'function') {
+            await window.syncUserFrameModuleState();
+        }
+        await Promise.all([loadUserNotifications(), updateNotificationBadge()]);
+
+        if (typeof showToast === 'function') {
+            showToast('🎉 รับกรอบเข้ากระเป๋าส่วนตัวเรียบร้อยแล้ว (ใช้งานได้ 30 วัน)');
+        }
+    } catch (err) {
+        console.warn('claimFrameFromNotification error:', err);
+        if (typeof showToast === 'function') {
+            showToast('❌ ไม่สามารถรับกรอบจากจดหมายได้: ' + (err.message || ''));
+        }
+    }
+}
+
+async function syncLevelFrameNotifications({ currentLevel = 1 } = {}) {
+    const client = getNotifClient();
+    const userId = await resolveActiveNotifUserId();
+    if (!client || !userId) return;
+
+    const lv = Math.max(1, Number(currentLevel) || 1);
+    const unlocked = LEVEL_FRAME_MILESTONES.filter((m) => lv >= m.minLevel);
+    if (unlocked.length === 0) return;
+
+    try {
+        const { data: existingNotifs, error: notifErr } = await client
+            .from('notifications')
+            .select('id, title, message, dedupe_key')
+            .eq('user_id', userId);
+
+        if (notifErr) {
+            console.warn('syncLevelFrameNotifications fetch error:', notifErr);
+            return;
+        }
+
+        const existingList = Array.isArray(existingNotifs) ? existingNotifs : [];
+
+        const { data: ownedFrames } = await client
+            .from('user_personal_frames')
+            .select('frame_id')
+            .eq('user_id', userId);
+
+        const ownedFrameIds = new Set(
+            (Array.isArray(ownedFrames) ? ownedFrames : []).map((r) => String(r.frame_id || '').trim())
+        );
+
+        for (const m of unlocked) {
+            if (ownedFrameIds.has(m.frameId)) {
+                continue;
+            }
+
+            const expectedDedupeKey = `LEVEL_FRAME_MAIL:${userId}:${m.frameId}`;
+            const alreadyExists = existingList.some((row) => {
+                if (row?.dedupe_key && String(row.dedupe_key) === expectedDedupeKey) {
+                    return true;
+                }
+                const combined = `${row?.title || ''} ${row?.message || ''}`;
+                return (
+                    combined.includes(`FRAME_ID:${m.frameId}`) ||
+                    combined.includes(expectedDedupeKey) ||
+                    combined.includes(m.label)
+                );
+            });
+
+            if (alreadyExists) {
+                continue;
+            }
+
+            await createAppNotification({
+                targetUserId: userId,
+                title: `🎖️ แจ้งสิทธิ์กรอบโปรไฟล์ ${m.label}`,
+                message: `คุณปลดล็อกสิทธิ์ ${m.label} แล้ว กดเปิดดูรายละเอียดเพื่อรับกรอบเข้ากระเป๋าส่วนตัว (อายุ 30 วัน) | FRAME_ID:${m.frameId}`,
+                category: 'reward',
+                dedupeKey: expectedDedupeKey,
+                dedupeWindowMinutes: 60 * 24 * 365
+            });
+
+            existingList.push({
+                title: `🎖️ แจ้งสิทธิ์กรอบโปรไฟล์ ${m.label}`,
+                message: `FRAME_ID:${m.frameId}`,
+                dedupe_key: expectedDedupeKey
+            });
+        }
+    } catch (err) {
+        console.warn('syncLevelFrameNotifications error:', err);
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     bindNotificationBellTriggers();
     await updateNotificationBadge();
 });
+
+if (typeof window !== 'undefined') {
+    window.syncLevelFrameNotifications = syncLevelFrameNotifications;
+    window.claimFrameFromNotification = claimFrameFromNotification;
+}
+
+// ============================================================================
+// 📝 ฟอร์มยื่นอุทธรณ์ทริปไม่ผ่านเกณฑ์ / พบความผิดปกติ (journey_appeals)
+// ============================================================================
+const APPEAL_STORAGE_BUCKET = (typeof STORE_BANNERS_BUCKET !== 'undefined' && STORE_BANNERS_BUCKET)
+    ? STORE_BANNERS_BUCKET
+    : 'store-banners';
+const APPEAL_MAX_ATTEMPTS_PER_JOURNEY = 2;
+
+function buildJourneyAppealActionHtml(notif, parsed) {
+    const combinedText = `${notif?.title || ''} ${notif?.message || ''} ${parsed?.cleanText || ''}`;
+
+    // ซ่อนปุ่มยื่นอุทธรณ์ทันที หากเป็นจดหมายแจ้งผลที่อนุมัติผ่านแล้ว
+    const isApprovedNotice =
+        /อนุมัติแล้ว|ได้รับการอนุมัติ|อนุมัติคำอุทธรณ์|คืนสิทธิ์เรียบร้อย/i.test(combinedText) &&
+        !/ไม่ผ่าน|ไม่อนุมัติ|พบความผิดปกติ/i.test(combinedText);
+
+    if (isApprovedNotice) {
+        return '';
+    }
+
+    if (parsed.category !== 'appeal' && !parsed.journeyId && !parsed.antiCheatLogId) {
+        return '';
+    }
+
+    const safeNotifId = escapeNotifHtml(notif?.id || '');
+    const safeJourneyId = escapeNotifHtml(parsed.journeyId || '');
+    const safeLogId = escapeNotifHtml(parsed.antiCheatLogId || '');
+
+    return `
+        <div id="appeal-section-${safeNotifId}" style="margin-top:12px; background:#fffbeb; border:1px solid #fde68a; border-radius:14px; padding:12px;">
+            <div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:4px;">
+                ⚖️ ไม่เห็นด้วยกับผลการตรวจสอบรอบนี้?
+            </div>
+            <div style="font-size:11.5px; color:#78350f; line-height:1.5; margin-bottom:10px;">
+                อธิบายสภาพแวดล้อมขณะทำกิจกรรมพร้อมแนบรูปหลักฐานประกอบเพื่อให้แอดมินตรวจสอบ (ยื่นซ้ำได้สูงสุด ${APPEAL_MAX_ATTEMPTS_PER_JOURNEY} ครั้ง/ทริป หากผลก่อนหน้าไม่ผ่าน)
+            </div>
+            <div id="appeal-status-box-${safeNotifId}" style="margin-bottom:8px; font-size:11.5px; color:#475569;"></div>
+            <button type="button"
+                onclick="openJourneyAppealModal('${safeNotifId}', '${safeJourneyId}', '${safeLogId}')"
+                style="width:100%; background:#d97706; color:#ffffff; border:none; padding:10px 14px; border-radius:11px; font-size:12.5px; font-weight:800; cursor:pointer;">
+                📝 ยื่นอุทธรณ์ทริปนี้
+            </button>
+        </div>
+    `;
+}
+
+function ensureJourneyAppealModal() {
+    let modal = document.getElementById('journey-appeal-modal');
+    if (modal) {
+        if (modal.parentElement !== document.body) {
+            document.body.appendChild(modal);
+        }
+        return modal;
+    }
+
+    modal = document.createElement('div');
+    modal.id = 'journey-appeal-modal';
+    modal.style.cssText = [
+        'display:none',
+        'position:fixed',
+        'inset:0',
+        'background:rgba(15, 23, 42, 0.65)',
+        'backdrop-filter:blur(4px)',
+        'z-index:100002',
+        'align-items:center',
+        'justify-content:center',
+        'padding:18px'
+    ].join(';');
+
+    modal.innerHTML = `
+        <div style="background:#ffffff; width:100%; max-width:440px; border-radius:20px; padding:20px; box-shadow:0 24px 48px rgba(15,23,42,0.3); max-height:90vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div style="font-size:15.5px; font-weight:800; color:#0f172a;">📝 แบบฟอร์มยื่นอุทธรณ์ทริป</div>
+                <button type="button" onclick="closeJourneyAppealModal()"
+                    style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:9px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer;">
+                    ✕
+                </button>
+            </div>
+
+            <div id="appeal-target-info" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; font-size:11.5px; color:#475569; margin-bottom:12px; line-height:1.55;"></div>
+
+            <form id="journey-appeal-form" onsubmit="submitJourneyAppealForm(event)">
+                <input type="hidden" id="appeal-notif-id" />
+                <input type="hidden" id="appeal-journey-id" />
+                <input type="hidden" id="appeal-log-id" />
+
+                <div style="margin-bottom:12px;">
+                    <label for="appeal-reason-input" style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:5px;">
+                        เหตุผล / สภาพแวดล้อมที่เกิดขึ้น *
+                    </label>
+                    <textarea id="appeal-reason-input" rows="4" required
+                        placeholder="เช่น เดินในพื้นที่อาคารสูง/ต้นไม้ทึบทำให้ GPS กระโดด หรือสมาร์ตวอตช์ส่งข้อมูลก้าวช้ากว่าปกติ"
+                        style="width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #cbd5e1; border-radius:12px; font-size:12.5px; font-family:inherit; color:#0f172a;"></textarea>
+                </div>
+
+                <div style="margin-bottom:14px;">
+                    <label for="appeal-evidence-files" style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:5px;">
+                        แนบรูปหลักฐาน (เช่น ภาพหน้าจอจากแอปอื่นหรืออุปกรณ์สวมใส่ — เลือกได้หลายรูป)
+                    </label>
+                    <input id="appeal-evidence-files" type="file" accept="image/*" multiple
+                        style="width:100%; font-size:12px; color:#334155;" />
+                </div>
+
+                <div style="display:flex; gap:8px; justify-content:flex-end;">
+                    <button type="button" onclick="closeJourneyAppealModal()"
+                        style="padding:10px 14px; border-radius:11px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:12.5px; font-weight:700; cursor:pointer;">
+                        ยกเลิก
+                    </button>
+                    <button id="appeal-submit-btn" type="submit"
+                        style="padding:10px 16px; border-radius:11px; border:none; background:#0f766e; color:#ffffff; font-size:12.5px; font-weight:800; cursor:pointer;">
+                        ส่งคำอุทธรณ์
+                    </button>
+                </div>
+            </form>
+        </div>
+    `;
+
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeJourneyAppealModal();
+    });
+
+    document.body.appendChild(modal);
+    return modal;
+}
+
+async function openJourneyAppealModal(notifId, journeyId = '', antiCheatLogId = '') {
+    const client = getNotifClient();
+    const userId = await resolveActiveNotifUserId();
+    if (!client || !userId) {
+        if (typeof showToast === 'function') showToast('⚠️ กรุณาล็อกอินก่อนยื่นอุทธรณ์ครับ');
+        return;
+    }
+
+    let attemptNumber = 1;
+    let isResubmitAfterReject = false;
+
+    if (journeyId) {
+        const { data: existingAppeals } = await client
+            .from('journey_appeals')
+            .select('id, status, created_at')
+            .eq('user_id', userId)
+            .eq('journey_id', journeyId)
+            .order('created_at', { ascending: false });
+
+        const rows = Array.isArray(existingAppeals) ? existingAppeals : [];
+        const latest = rows[0] || null;
+
+        if (latest && (latest.status === 'pending' || latest.status === 'approved')) {
+            const statusText = latest.status === 'approved'
+                ? 'ทริปนี้ได้รับการอนุมัติคำอุทธรณ์แล้ว'
+                : 'ทริปนี้อยู่ระหว่างรอแอดมินตรวจสอบคำอุทธรณ์อยู่แล้วครับ';
+            if (typeof showToast === 'function') showToast(`ℹ️ ${statusText}`);
+            return;
+        }
+
+        if (rows.length >= APPEAL_MAX_ATTEMPTS_PER_JOURNEY) {
+            if (typeof showToast === 'function') {
+                showToast(`⚠️ ทริปนี้ยื่นอุทธรณ์ครบ ${APPEAL_MAX_ATTEMPTS_PER_JOURNEY} ครั้งแล้ว ไม่สามารถยื่นซ้ำได้อีก`);
+            }
+            return;
+        }
+
+        attemptNumber = rows.length + 1;
+        isResubmitAfterReject = latest?.status === 'rejected';
+    }
+
+    const modal = ensureJourneyAppealModal();
+    document.getElementById('appeal-notif-id').value = notifId || '';
+    document.getElementById('appeal-journey-id').value = journeyId || '';
+    document.getElementById('appeal-log-id').value = antiCheatLogId || '';
+    document.getElementById('appeal-reason-input').value = '';
+    document.getElementById('appeal-evidence-files').value = '';
+
+    const infoEl = document.getElementById('appeal-target-info');
+    if (infoEl) {
+        infoEl.innerHTML = `
+            <div><strong>รหัสทริป (Journey ID):</strong> <code>${escapeNotifHtml(journeyId || 'ไม่ระบุ')}</code></div>
+            <div><strong>รหัส Log (Anti-Cheat Log ID):</strong> <code>${escapeNotifHtml(antiCheatLogId || 'ไม่ระบุ')}</code></div>
+            <div><strong>รอบการยื่น:</strong> ครั้งที่ ${attemptNumber} / ${APPEAL_MAX_ATTEMPTS_PER_JOURNEY}${isResubmitAfterReject ? ' (ยื่นซ้ำหลังผลไม่ผ่าน — กรุณาแนบหลักฐานเพิ่มเติม)' : ''
+            }</div>
+        `;
+    }
+
+    modal.style.display = 'flex';
+}
+
+function closeJourneyAppealModal() {
+    const modal = document.getElementById('journey-appeal-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function uploadAppealEvidenceFiles(files, userId) {
+    const client = getNotifClient();
+    if (!client?.storage || !Array.isArray(files) || files.length === 0) return [];
+
+    const uploadedUrls = [];
+    for (const file of files) {
+        const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        const path = `journey-appeals/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+        const { error: upErr } = await client.storage
+            .from(APPEAL_STORAGE_BUCKET)
+            .upload(path, file, { cacheControl: '3600', upsert: false });
+
+        if (upErr) {
+            throw new Error(`อัปโหลดหลักฐานไม่สำเร็จ: ${upErr.message}`);
+        }
+
+        const { data: pub } = client.storage
+            .from(APPEAL_STORAGE_BUCKET)
+            .getPublicUrl(path);
+
+        if (pub?.publicUrl) {
+            uploadedUrls.push(pub.publicUrl);
+        }
+    }
+
+    return uploadedUrls;
+}
+
+async function submitJourneyAppealForm(event) {
+    event.preventDefault();
+    const client = getNotifClient();
+    const userId = await resolveActiveNotifUserId();
+    if (!client || !userId) return;
+
+    const notifId = document.getElementById('appeal-notif-id')?.value || null;
+    const journeyId = document.getElementById('appeal-journey-id')?.value || null;
+    const antiCheatLogId = document.getElementById('appeal-log-id')?.value || null;
+    const reason = document.getElementById('appeal-reason-input')?.value.trim() || '';
+    const fileInput = document.getElementById('appeal-evidence-files');
+    const files = fileInput?.files ? Array.from(fileInput.files) : [];
+
+    if (!reason) {
+        if (typeof showToast === 'function') showToast('⚠️ กรุณากรอกเหตุผลหรือสภาพแวดล้อมก่อนส่งครับ');
+        return;
+    }
+
+    const submitBtn = document.getElementById('appeal-submit-btn');
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'กำลังส่ง...';
+    }
+
+    try {
+        if (journeyId) {
+            const { data: existingRows } = await client
+                .from('journey_appeals')
+                .select('id, status')
+                .eq('user_id', userId)
+                .eq('journey_id', journeyId);
+
+            if (Array.isArray(existingRows) && existingRows.length >= APPEAL_MAX_ATTEMPTS_PER_JOURNEY) {
+                throw new Error(`ทริปนี้ยื่นอุทธรณ์ครบ ${APPEAL_MAX_ATTEMPTS_PER_JOURNEY} ครั้งแล้ว`);
+            }
+        }
+
+        const evidenceUrls = await uploadAppealEvidenceFiles(files, userId);
+
+        const { error: insertErr } = await client
+            .from('journey_appeals')
+            .insert({
+                user_id: userId,
+                journey_id: journeyId || null,
+                anti_cheat_log_id: antiCheatLogId || null,
+                reason,
+                evidence_urls: evidenceUrls,
+                status: 'pending'
+            });
+
+        if (insertErr) throw insertErr;
+
+        if (notifId) {
+            await client
+                .from('notifications')
+                .update({ is_read: true })
+                .eq('id', notifId)
+                .eq('user_id', userId);
+        }
+
+        closeJourneyAppealModal();
+        await updateNotificationBadge();
+        if (typeof showToast === 'function') {
+            showToast('✅ ส่งคำอุทธรณ์เรียบร้อยแล้ว รอแอดมินตรวจสอบครับ');
+        }
+    } catch (err) {
+        console.error('submitJourneyAppealForm error:', err);
+        if (typeof showToast === 'function') {
+            showToast('❌ ส่งคำอุทธรณ์ไม่สำเร็จ: ' + (err.message || ''));
+        }
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'ส่งคำอุทธรณ์';
+        }
+    }
+}

@@ -1,23 +1,53 @@
 // ==========================================
-// 🛡️ ระบบกันโกง & 🪙 ระบบคำนวณพอยต์แลกรางวัล
+// 🛡️ ระบบกันโกง (Client Pre-check) & 🪙 เชื่อม RPC หลังบ้าน
 // ==========================================
 const ANTI_CHEAT_CONFIG = {
-    maxSegmentSpeedKmh: 24,      // ความเร็วช่วงสั้น ๆ เกินเกณฑ์นี้ต่อเนื่อง -> เข้าข่ายยานพาหนะ
-    maxAvgSpeedKmh: 20,          // ความเร็วเฉลี่ยทั้งทริปเกินเกณฑ์นี้ -> เข้าข่ายยานพาหนะ
-    maxJumpMetersPerSec: 12,     // กระโดดข้ามไกลเกินจริงต่อวินาที (Teleport / GPS Jitter)
-    maxGpsAccuracyMeters: 60,    // ความแม่นยำ GPS แย่กว่านี้ ให้ระวังจุดแกว่ง
-    minValidDistanceKm: 0.05,    // ระยะขั้นต่ำสำหรับนับเป็นทริปมีระยะ
-    maxVehicleFlagsToBlock: 2    // จำนวนครั้งที่ความเร็วพุ่งเกินเกณฑ์ช่วงสั้น ๆ ก่อนตั้งธงทริป
+    maxSegmentSpeedKmh: 24,
+    maxAvgSpeedKmh: 20,
+    maxJumpMetersPerSec: 12,
+    maxGpsAccuracyMeters: 60,
+    minValidDistanceKm: 0.05,
+    maxVehicleFlagsToBlock: 2
 };
 
+const REWARD_POINTS_CONFIG = {
+    pointsPerBaht: 10,
+    pointsPerKm: 8,
+    captureBonusPoints: 15,
+    dailyCapPoints: 100,
+    minDistanceForPointsKm: 0.1
+};
+
+const ANTI_CHEAT_WEBHOOK_URL = 'https://gnkfvgikmbbudvkblcnx.supabase.co/functions/v1/anti-cheat';
+
 let antiCheatTripState = {
-    lastPoint: null, // { lat, lng, timestampMs, accuracy }
+    lastPoint: null,
     highSpeedSegments: 0,
     totalSegments: 0,
     jumpRejectedSegments: 0,
     flags: [],
-    reasons: []
+    reasons: [],
+    rawTrackPoints: [] // เก็บ { lat, lng, ts, acc } สำหรับส่งให้หลังบ้านตรวจซ้ำ
 };
+
+async function notifyAntiCheatLine(eventType, reason, details = {}) {
+    try {
+        await fetch(ANTI_CHEAT_WEBHOOK_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                event_type: eventType,
+                reason,
+                user_id: typeof currentUser !== 'undefined' ? (currentUser?.id || null) : null,
+                ...details
+            })
+        });
+    } catch (err) {
+        console.warn('แจ้งเตือน LINE anti-cheat ไม่สำเร็จ:', err);
+    }
+}
 
 function resetAntiCheatState() {
     antiCheatTripState = {
@@ -26,7 +56,8 @@ function resetAntiCheatState() {
         totalSegments: 0,
         jumpRejectedSegments: 0,
         flags: [],
-        reasons: []
+        reasons: [],
+        rawTrackPoints: []
     };
 }
 
@@ -39,16 +70,23 @@ function addAntiCheatFlag(flagCode, reasonText) {
     }
 }
 
-// เรียกใน processNewCoordinate(lat, lng, accuracy) เพื่อกรองจุดกระโดดและเช็กความเร็วช่วงสั้น ๆ
+function getRecordedTrackPoints() {
+    return antiCheatTripState.rawTrackPoints.map((pt) => ({ ...pt }));
+}
+
 function inspectGpsSegmentAntiCheat(lat, lng, accuracy = null, nowMs = Date.now()) {
-    if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > ANTI_CHEAT_CONFIG.maxGpsAccuracyMeters) {
-        addAntiCheatFlag('POOR_GPS_ACCURACY', `ความแม่นยำ GPS คลาดเคลื่อน (${Math.round(accuracy)} ม.)`);
+    const cleanAcc = typeof accuracy === 'number' && Number.isFinite(accuracy) ? accuracy : null;
+
+    if (cleanAcc !== null && cleanAcc > ANTI_CHEAT_CONFIG.maxGpsAccuracyMeters) {
+        addAntiCheatFlag('POOR_GPS_ACCURACY', `ความแม่นยำ GPS คลาดเคลื่อน (${Math.round(cleanAcc)} ม.)`);
     }
 
     const prev = antiCheatTripState.lastPoint;
-    antiCheatTripState.lastPoint = { lat, lng, timestampMs: nowMs, accuracy };
+    const currentPoint = { lat, lng, timestampMs: nowMs, accuracy: cleanAcc };
 
-    if (!prev || !map || typeof map.distance !== 'function') {
+    if (!prev || typeof map === 'undefined' || !map || typeof map.distance !== 'function') {
+        antiCheatTripState.lastPoint = currentPoint;
+        antiCheatTripState.rawTrackPoints.push({ lat, lng, ts: nowMs, acc: cleanAcc });
         return { allowDistance: true, segmentKm: 0 };
     }
 
@@ -57,24 +95,36 @@ function inspectGpsSegmentAntiCheat(lat, lng, accuracy = null, nowMs = Date.now(
     const segmentKm = distMeters / 1000;
     const speedKmh = (segmentKm / dtSec) * 3600;
 
-    // 1. เช็กจุดกระโดดข้ามไกลเกินจริงในเวลาสั้น (GPS Teleport / Jitter)
     const maxAllowedMeters = Math.max(25, ANTI_CHEAT_CONFIG.maxJumpMetersPerSec * dtSec);
     if (dtSec <= 5 && distMeters > maxAllowedMeters && speedKmh > 30) {
+        const jumpReason = `พิกัดกระโดด ${Math.round(distMeters)} ม. ใน ${dtSec.toFixed(1)} วิ`;
         antiCheatTripState.jumpRejectedSegments += 1;
-        addAntiCheatFlag('GPS_TELEPORT_JUMP', `พิกัดกระโดด ${Math.round(distMeters)} ม. ใน ${dtSec.toFixed(1)} วิ`);
+        addAntiCheatFlag('GPS_TELEPORT_JUMP', jumpReason);
+        notifyAntiCheatLine('gps_teleport_jump', jumpReason, {
+            lat,
+            lng,
+            speed_kmh: Number(speedKmh.toFixed(1)),
+            accuracy: cleanAcc
+        });
         return { allowDistance: false, segmentKm: 0 };
     }
 
-    // 2. เช็กความเร็วช่วงสั้น ๆ (เดิน ~1-7 กม./ชม., วิ่ง ~6-20+ กม./ชม., ยานพาหนะมักเกิน 24 กม./ชม.)
+    antiCheatTripState.lastPoint = currentPoint;
+    antiCheatTripState.rawTrackPoints.push({ lat, lng, ts: nowMs, acc: cleanAcc });
+
     if (distMeters >= 3 && dtSec >= 1) {
         antiCheatTripState.totalSegments += 1;
         if (speedKmh > ANTI_CHEAT_CONFIG.maxSegmentSpeedKmh) {
             antiCheatTripState.highSpeedSegments += 1;
             if (antiCheatTripState.highSpeedSegments >= ANTI_CHEAT_CONFIG.maxVehicleFlagsToBlock) {
-                addAntiCheatFlag(
-                    'HIGH_SEGMENT_SPEED',
-                    `ตรวจพบความเร็วช่วงสั้น ๆ สูงผิดปกติ (${speedKmh.toFixed(1)} กม./ชม. จำนวน ${antiCheatTripState.highSpeedSegments} ช่วง)`
-                );
+                const speedReason = `ตรวจพบความเร็วช่วงสั้น ๆ สูงผิดปกติ (${speedKmh.toFixed(1)} กม./ชม. จำนวน ${antiCheatTripState.highSpeedSegments} ช่วง)`;
+                addAntiCheatFlag('HIGH_SEGMENT_SPEED', speedReason);
+                notifyAntiCheatLine('high_segment_speed', speedReason, {
+                    lat,
+                    lng,
+                    speed_kmh: Number(speedKmh.toFixed(1)),
+                    high_speed_segments: antiCheatTripState.highSpeedSegments
+                });
             }
         }
     }
@@ -82,7 +132,6 @@ function inspectGpsSegmentAntiCheat(lat, lng, accuracy = null, nowMs = Date.now(
     return { allowDistance: true, segmentKm };
 }
 
-// ประเมินภาพรวมทั้งทริปก่อนจ่ายรางวัล / ยึดพื้นที่ / บันทึกแต้ม
 function evaluateJourneyFairPlay({ distanceKm = 0, elapsedSec = 0, stepsCount = 0 }) {
     const safeDistKm = Math.max(0, Number(distanceKm) || 0);
     const safeSec = Math.max(0, Number(elapsedSec) || 0);
@@ -90,24 +139,19 @@ function evaluateJourneyFairPlay({ distanceKm = 0, elapsedSec = 0, stepsCount = 
 
     const flags = [...antiCheatTripState.flags];
     const reasons = [...antiCheatTripState.reasons];
-
     const avgSpeedKmh = safeSec > 0 ? (safeDistKm / (safeSec / 3600)) : 0;
 
-    // เช็กความเร็วเฉลี่ยรวมทั้งทริป
     if (safeDistKm >= 0.2 && avgSpeedKmh > ANTI_CHEAT_CONFIG.maxAvgSpeedKmh) {
         if (!flags.includes('HIGH_AVG_SPEED')) flags.push('HIGH_AVG_SPEED');
         reasons.push(`ความเร็วเฉลี่ยสูงเกินเกณฑ์ (${avgSpeedKmh.toFixed(1)} กม./ชม.)`);
     }
 
-    // เช็กความสอดคล้องระหว่าง "ระยะทาง GPS" กับ "จำนวนก้าว / เวลา"
     const distMeters = safeDistKm * 1000;
-    // ระยะทางขยับหลายร้อยเมตรขึ้นไป แต่จำนวนก้าวแทบไม่ขยับ (ปกติเดิน/วิ่ง 1 กม. ~ 900-1,600 ก้าว)
     if (distMeters >= 300 && safeSteps < distMeters * 0.2) {
         if (!flags.includes('LOW_STEPS_FOR_DISTANCE')) flags.push('LOW_STEPS_FOR_DISTANCE');
         reasons.push(`ระยะทาง ${safeDistKm.toFixed(2)} กม. แต่จำนวนก้าวต่ำผิดปกติ (${safeSteps} ก้าว)`);
     }
 
-    // อยู่กับที่หรือแทบไม่ขยับพิกัด แต่ก้าวขึ้นเอง (เช่น นั่งเขย่ามือ/นั่งรถติด)
     if (safeSteps >= 150 && distMeters < 20) {
         if (!flags.includes('STATIONARY_GPS_WITH_STEPS')) flags.push('STATIONARY_GPS_WITH_STEPS');
         reasons.push(`จำนวนก้าวเพิ่มขึ้น (${safeSteps} ก้าว) แต่พิกัด GPS ขยับน้อยมาก`);
@@ -135,110 +179,181 @@ function evaluateJourneyFairPlay({ distanceKm = 0, elapsedSec = 0, stepsCount = 
     };
 }
 
-// ==========================================
-// 🪙 ระบบคำนวณพอยต์แลกรางวัล (อิงเรต 10 พอยต์ ≈ 1 บาท & คุมเพดานรายวัน)
-// ==========================================
-const REWARD_POINTS_CONFIG = {
-    pointsPerBaht: 10,          // เรตอ้างอิง: 10 พอยต์ ≈ 1 บาท
-    pointsPerKm: 8,             // เดิน/วิ่ง 1 กม. = 8 พอยต์
-    captureBonusPoints: 15,     // ยึดพื้นที่สำเร็จ = +15 พอยต์
-    dailyCapPoints: 100,        // เพดานพอยต์สูงสุดต่อวัน (ป้องกันพอยต์เฟ้อ)
-    minDistanceForPointsKm: 0.1 // ระยะทางขั้นต่ำ 100 เมตรจึงเริ่มคิดพอยต์
-};
+async function syncSensorSummaryToJourney(journeyId, sensorSummary) {
+    if (!journeyId || !sensorSummary || typeof sensorSummary !== 'object' || !supabaseClient) return;
 
-function getTodayPointsStorageKey(userId) {
-    const todayKey = new Date().toISOString().slice(0, 10);
-    return `kaokhet_daily_pts_${userId || 'guest'}_${todayKey}`;
-}
+    const updatePayload = {};
+    if (typeof sensorSummary.avg_heart_rate === 'number' && Number.isFinite(sensorSummary.avg_heart_rate)) {
+        updatePayload.avg_heart_rate = sensorSummary.avg_heart_rate;
+    }
+    if (typeof sensorSummary.cadence === 'number' && Number.isFinite(sensorSummary.cadence)) {
+        updatePayload.cadence = sensorSummary.cadence;
+    }
+    if (sensorSummary.skin_temp_avg !== undefined) {
+        updatePayload.skin_temp_avg = sensorSummary.skin_temp_avg;
+    }
+    if (sensorSummary.spo2_avg !== undefined) {
+        updatePayload.spo2_avg = sensorSummary.spo2_avg;
+    }
+    if (sensorSummary.hrv_ms !== undefined) {
+        updatePayload.hrv_ms = sensorSummary.hrv_ms;
+    }
+    if (sensorSummary.sensor_sources && typeof sensorSummary.sensor_sources === 'object') {
+        updatePayload.sensor_sources = sensorSummary.sensor_sources;
+    }
 
-function getEarnedPointsToday(userId) {
+    if (Object.keys(updatePayload).length === 0) return;
+
     try {
-        return Math.max(0, Math.floor(Number(localStorage.getItem(getTodayPointsStorageKey(userId)) || 0)));
-    } catch (_) {
-        return 0;
+        await supabaseClient
+            .from('journeys')
+            .update(updatePayload)
+            .eq('id', journeyId);
+    } catch (err) {
+        console.warn('อัปเดตข้อมูลเซนเซอร์ลง journeys ไม่สำเร็จ:', err);
     }
 }
 
-function recordEarnedPointsToday(userId, addedPoints) {
-    try {
-        const current = getEarnedPointsToday(userId);
-        localStorage.setItem(getTodayPointsStorageKey(userId), String(current + Math.max(0, Math.floor(addedPoints))));
-    } catch (_) { }
-}
+// ส่งข้อมูลดิบของทริปไปให้หลังบ้าน (submit_validated_journey) บันทึก + ตรวจ + จ่ายพอยต์/XP
+async function submitJourneyToBackendAndSync({
+    stepsCount = 0,
+    startedAtISO = null,
+    endedAtISO = null,
+    claimedCaptured = false,
+    fallbackPoints = [],
+    sensorSummary = null
+} = {}) {
+    if (!currentUser || !supabaseClient) return null;
 
-function calculateEarnedRewardPoints({ distanceKm = 0, isCaptured = false, isFairPlay = true, userId = null }) {
-    if (!isFairPlay) {
-        return { awardedPoints: 0, rawPoints: 0, cappedOut: false, remainingDailyCap: 0 };
-    }
+    const recorded = getRecordedTrackPoints();
+    const pointsPayload = recorded.length > 0
+        ? recorded
+        : (Array.isArray(fallbackPoints) ? fallbackPoints : []).map((pt, idx) => ({
+            lat: Number(pt?.[0]),
+            lng: Number(pt?.[1]),
+            ts: Date.now() - ((fallbackPoints.length - idx) * 2000),
+            acc: null
+        })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
 
-    const safeKm = Math.max(0, Number(distanceKm) || 0);
-    if (safeKm < REWARD_POINTS_CONFIG.minDistanceForPointsKm && !isCaptured) {
-        return { awardedPoints: 0, rawPoints: 0, cappedOut: false, remainingDailyCap: REWARD_POINTS_CONFIG.dailyCapPoints };
-    }
-
-    const distPts = Math.floor(safeKm * REWARD_POINTS_CONFIG.pointsPerKm);
-    const capturePts = isCaptured ? REWARD_POINTS_CONFIG.captureBonusPoints : 0;
-    const rawPoints = Math.max(0, distPts + capturePts);
-
-    const earnedToday = getEarnedPointsToday(userId);
-    const remainingDailyCap = Math.max(0, REWARD_POINTS_CONFIG.dailyCapPoints - earnedToday);
-    const awardedPoints = Math.min(rawPoints, remainingDailyCap);
-
-    return {
-        awardedPoints,
-        rawPoints,
-        cappedOut: rawPoints > remainingDailyCap,
-        remainingDailyCap: Math.max(0, remainingDailyCap - awardedPoints)
-    };
-}
-
-async function grantRewardPointsAndSync({ distanceKm = 0, isCaptured = false, isFairPlay = true }) {
-    if (!currentUser || !supabaseClient) return 0;
-
-    const calc = calculateEarnedRewardPoints({
-        distanceKm,
-        isCaptured,
-        isFairPlay,
-        userId: currentUser.id
+    const { data, error } = await supabaseClient.rpc('submit_validated_journey', {
+        p_points: pointsPayload,
+        p_steps: Math.max(0, Math.floor(Number(stepsCount) || 0)),
+        p_started_at: startedAtISO || new Date().toISOString(),
+        p_ended_at: endedAtISO || new Date().toISOString(),
+        p_client_claimed_captured: Boolean(claimedCaptured)
     });
 
-    if (calc.awardedPoints <= 0) {
-        if (isFairPlay && calc.cappedOut && typeof showToast === 'function') {
-            showToast(`ℹ️ วันนี้คุณเก็บพอยต์แลกรางวัลครบเพดาน ${REWARD_POINTS_CONFIG.dailyCapPoints} พอยต์แล้ว (ยังเก็บ XP และแต้มแคลนได้ต่อ)`);
-        }
-        return 0;
+    if (error) {
+        console.error('submit_validated_journey RPC error:', error);
+        throw error;
     }
 
-    try {
-        const { data: row } = await supabaseClient
-            .from('profiles')
-            .select('points')
-            .eq('id', currentUser.id)
-            .maybeSingle();
-
-        const basePoints = typeof row?.points === 'number' ? row.points : (Number(currentProfile?.points) || 0);
-        const nextPoints = Math.max(0, Math.floor(basePoints)) + calc.awardedPoints;
-
-        const { error } = await supabaseClient
-            .from('profiles')
-            .update({ points: nextPoints })
-            .eq('id', currentUser.id);
-
-        if (!error) {
-            currentProfile.points = nextPoints;
-            recordEarnedPointsToday(currentUser.id, calc.awardedPoints);
-            if (typeof updateProfileUI === 'function') {
-                updateProfileUI();
-            }
-            const bahtApprox = (calc.awardedPoints / REWARD_POINTS_CONFIG.pointsPerBaht).toFixed(1);
-            if (typeof showToast === 'function') {
-                showToast(`🪙 ได้รับ +${calc.awardedPoints} Points (~${bahtApprox} บาท) • คงเหลือโควตาวันนี้ ${calc.remainingDailyCap} Pts`);
-            }
-        }
-
-        return calc.awardedPoints;
-    } catch (err) {
-        console.error('grantRewardPointsAndSync error:', err);
-        return 0;
+    if (data?.journey_id && sensorSummary) {
+        await syncSensorSummaryToJourney(data.journey_id, sensorSummary);
     }
+
+    // ดึงยอด points, xp, level ล่าสุดจาก profiles หลังหลังบ้านอัปเดตเสร็จ
+    const { data: freshProfile } = await supabaseClient
+        .from('profiles')
+        .select('points, xp, level')
+        .eq('id', currentUser.id)
+        .maybeSingle();
+
+    if (freshProfile && typeof currentProfile === 'object' && currentProfile) {
+        currentProfile.points = Number(freshProfile.points) || 0;
+        currentProfile.xp = Number(freshProfile.xp) || 0;
+        currentProfile.level = Number(freshProfile.level) || 1;
+        if (typeof updateProfileUI === 'function') {
+            updateProfileUI();
+        }
+    }
+
+    if (data && typeof showToast === 'function') {
+        if (!data.passed) {
+            await notifyRejectedJourneyToInbox(data, {
+                startedAtISO,
+                endedAtISO,
+                stepsCount
+            });
+            notifyAntiCheatLine(
+                'journey_rejected',
+                (Array.isArray(antiCheatTripState.reasons) && antiCheatTripState.reasons.join(', ')) || 'ไม่ผ่านการตรวจสอบเส้นทาง/ความเร็ว',
+                {
+                    flags: antiCheatTripState.flags,
+                    awarded_points: Number(data.awarded_points) || 0,
+                    steps: Math.max(0, Math.floor(Number(stepsCount) || 0))
+                }
+            );
+            showToast('⚠️ รอบนี้เข้าข่ายพิกัด/ความเร็วผิดปกติ ระบบงดนับพอยต์และ XP ชั่วคราว');
+        } else if ((Number(data.awarded_points) || 0) > 0) {
+            const pts = Number(data.awarded_points) || 0;
+            const bahtApprox = (pts / REWARD_POINTS_CONFIG.pointsPerBaht).toFixed(1);
+            const remCap = Number(data.remaining_daily_cap) || 0;
+            showToast(`🪙 ได้รับ +${pts} Points (~${bahtApprox} บาท) • คงเหลือโควตาวันนี้ ${remCap} Pts`);
+        }
+    }
+
+    return data;
+}
+
+async function notifyRejectedJourneyToInbox(data, { startedAtISO, endedAtISO, stepsCount } = {}) {
+    if (typeof createAppNotification !== 'function') return;
+
+    const journeyId = data?.journey_id || null;
+    let antiCheatLogId = data?.anti_cheat_log_id || data?.log_id || null;
+
+    if (!antiCheatLogId && journeyId && typeof supabaseClient !== 'undefined' && supabaseClient) {
+        try {
+            const { data: logRow } = await supabaseClient
+                .from('anti_cheat_logs')
+                .select('id')
+                .eq('journey_id', journeyId)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+            if (logRow?.id) {
+                antiCheatLogId = logRow.id;
+            }
+        } catch (_) { }
+    }
+
+    const eventTimeText = new Date(endedAtISO || startedAtISO || Date.now()).toLocaleString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+
+    const serverReasons = Array.isArray(data?.reasons) ? data.reasons : [];
+    const clientReasons = Array.isArray(antiCheatTripState.reasons) ? antiCheatTripState.reasons : [];
+    const mergedReasons = [...new Set([...serverReasons, ...clientReasons].filter(Boolean))];
+    const reasonText = mergedReasons.length > 0
+        ? mergedReasons.join(' • ')
+        : 'ระบบตรวจพบข้อมูลการเดินทางไม่สอดคล้องกับเกณฑ์มาตรฐานของรอบนี้';
+
+    const metaTags = [
+        journeyId ? `JOURNEY_ID:${journeyId}` : null,
+        antiCheatLogId ? `ANTI_CHEAT_LOG_ID:${antiCheatLogId}` : null
+    ].filter(Boolean).join(' | ');
+
+    const distKm = Number(data?.computed_distance_km);
+    const distText = Number.isFinite(distKm) ? distKm.toFixed(2) : (Number(totalDistance) || 0).toFixed(2);
+    const safeSteps = Math.max(0, Math.floor(Number(stepsCount) || 0)).toLocaleString();
+
+    const message = [
+        `เวลาเกิดเหตุ: ${eventTimeText} น.`,
+        `สถานะ: ไม่ผ่านเกณฑ์ / พบความผิดปกติ (งดนับพอยต์และ XP ชั่วคราว)`,
+        `รายละเอียด: ${reasonText}`,
+        `ระยะทาง/ก้าวที่บันทึก: ${distText} กม. / ${safeSteps} ก้าว`,
+        metaTags
+    ].filter(Boolean).join('\n');
+
+    await createAppNotification({
+        targetUserId: currentUser?.id || null,
+        title: '⚠️ ทริปไม่ผ่านเกณฑ์ / พบความผิดปกติ',
+        message,
+        category: 'appeal',
+        dedupeKey: journeyId ? `APPEAL_JOURNEY:${journeyId}` : `APPEAL_TIME:${endedAtISO || ''}`,
+        dedupeWindowMinutes: 60
+    });
 }

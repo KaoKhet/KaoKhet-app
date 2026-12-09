@@ -2,11 +2,18 @@ const ADMIN_SUPABASE_URL = 'https://gnkfvgikmbbudvkblcnx.supabase.co';
 const ADMIN_SUPABASE_ANON_KEY = 'sb_publishable_y7mJl9_LvLkKPOrInpoucg_BN7xR3UI';
 const STORE_BANNERS_BUCKET = 'store-banners';
 
+// แก้ไขหรือเพิ่มอีเมลแอดมินหลักได้ที่นี่
+const ADMIN_EMAILS = [
+    // 'admin@example.com'
+];
+
 const adminSupabase = window.supabase
     ? window.supabase.createClient(ADMIN_SUPABASE_URL, ADMIN_SUPABASE_ANON_KEY)
     : null;
 
 let currentAdminUser = null;
+let isVerifiedAdmin = false;
+
 let allMerchantRequests = [];
 let currentAdminTab = 'pending';
 
@@ -43,22 +50,94 @@ function toIsoFromInput(inputVal) {
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-async function checkAdminSessionLabel() {
-    const statusEl = document.getElementById('admin-status-text');
-    if (!statusEl || !adminSupabase?.auth) return;
+/* =========================================================
+ * ระบบตรวจสอบสิทธิ์แอดมิน (Admin Access Control)
+ * ========================================================= */
+async function verifyAdminAccess() {
+    isVerifiedAdmin = false;
+    currentAdminUser = null;
 
-    const { data } = await adminSupabase.auth.getSession();
+    const statusEl = document.getElementById('admin-status-text');
+    if (!adminSupabase?.auth) {
+        if (statusEl) statusEl.textContent = 'ไม่พบ Supabase Auth';
+        return false;
+    }
+
+    const { data, error } = await adminSupabase.auth.getSession();
     const user = data?.session?.user || null;
     currentAdminUser = user;
 
-    if (user) {
-        statusEl.textContent = `เข้าสู่ระบบ: ${user.email || user.id}`;
-    } else {
-        statusEl.textContent = 'ไม่ได้ล็อกอิน (ขึ้นอยู่กับ RLS Policy ของตาราง)';
+    if (error || !user) {
+        if (statusEl) statusEl.textContent = 'กรุณาล็อกอินด้วยบัญชีแอดมิน';
+        return false;
     }
+
+    const emailLower = String(user.email || '').trim().toLowerCase();
+    const allowedByEmail = ADMIN_EMAILS
+        .map((e) => String(e).trim().toLowerCase())
+        .includes(emailLower);
+
+    let allowedByRole = false;
+    try {
+        const { data: profile, error: profErr } = await adminSupabase
+            .from('profiles')
+            .select('role')
+            .eq('id', user.id)
+            .maybeSingle();
+
+        if (!profErr && profile && ['admin', 'super_admin'].includes(profile.role)) {
+            allowedByRole = true;
+        }
+    } catch (err) {
+        console.warn('Check profile role error:', err);
+    }
+
+    isVerifiedAdmin = allowedByEmail || allowedByRole;
+
+    if (statusEl) {
+        statusEl.textContent = isVerifiedAdmin
+            ? `แอดมิน: ${user.email || user.id}`
+            : `ไม่มีสิทธิ์แอดมิน (${user.email || user.id})`;
+    }
+
+    return isVerifiedAdmin;
+}
+
+function ensureAdminOrBlock() {
+    if (!isVerifiedAdmin) {
+        alert('บัญชีนี้ไม่มีสิทธิ์ใช้งานส่วนจัดการแอดมิน');
+        return false;
+    }
+    return true;
+}
+
+function renderUnauthorizedView() {
+    const container = document.querySelector('.container');
+    if (!container) return;
+
+    const currentEmail = currentAdminUser?.email || currentAdminUser?.id || 'ยังไม่ได้เข้าสู่ระบบ';
+    container.innerHTML = `
+        <div class="header">
+            <div>
+                <h1>⛔ ไม่มีสิทธิ์เข้าถึงหน้าจัดการแอดมิน</h1>
+                <p>บัญชีปัจจุบัน: <span class="mono">${escapeAdminHtml(currentEmail)}</span></p>
+            </div>
+            <div id="admin-status-text" style="font-size: 12px; color: #b91c1c; font-weight: 700;">
+                ปฏิเสธการเข้าถึง (Unauthorized)
+            </div>
+        </div>
+        <div class="card form-card">
+            <p style="margin: 0; font-size: 14px; color: #374151; line-height: 1.6;">
+                หน้านี้สงวนไว้สำหรับผู้ดูแลระบบ (Admin) เท่านั้น หากคุณเป็นแอดมิน กรุณาตรวจสอบว่าอีเมลอยู่ในรายชื่อแอดมิน
+                หรือบัญชีมีสิทธิ์ <code>role = 'admin'</code> ในตาราง <code>profiles</code> แล้วลองรีเฟรชหน้าอีกครั้ง
+            </p>
+        </div>
+    `;
 }
 
 function switchMainSection(sectionName) {
+    if (!ensureAdminOrBlock()) return;
+
     currentMainSection = ['merchants', 'rewards', 'claims'].includes(sectionName)
         ? sectionName
         : 'merchants';
@@ -76,6 +155,10 @@ function switchMainSection(sectionName) {
  * Helper อัปเดต role ของผู้ใช้ในตาราง profiles
  * ========================================================= */
 async function setProfileRole(userId, nextRole) {
+    if (!ensureAdminOrBlock()) {
+        return { ok: false, reason: 'forbidden', message: 'ไม่มีสิทธิ์แอดมิน' };
+    }
+
     if (!adminSupabase || !userId) {
         return { ok: true, skipped: true };
     }
@@ -105,6 +188,7 @@ async function setProfileRole(userId, nextRole) {
  * ส่วนที่ 1: จัดการคำขอผู้ประกอบการ (merchant_requests)
  * ========================================================= */
 function switchAdminTab(tabName) {
+    if (!ensureAdminOrBlock()) return;
     currentAdminTab = tabName === 'approved' ? 'approved' : 'pending';
     document.getElementById('tab-pending')?.classList.toggle('active', currentAdminTab === 'pending');
     document.getElementById('tab-approved')?.classList.toggle('active', currentAdminTab === 'approved');
@@ -112,6 +196,8 @@ function switchAdminTab(tabName) {
 }
 
 async function loadMerchantRequests() {
+    if (!isVerifiedAdmin) return;
+
     const tbody = document.getElementById('merchant-requests-tbody');
     if (!adminSupabase) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="empty">ไม่พบ Supabase Client</td></tr>';
@@ -196,6 +282,7 @@ function renderMerchantTable() {
 }
 
 async function approveMerchantRequest(requestId, userId) {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
 
     const { data: updatedReq, error: reqErr } = await adminSupabase
@@ -228,6 +315,7 @@ async function approveMerchantRequest(requestId, userId) {
 }
 
 async function cancelMerchantRequest(requestId, userId = '') {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
     if (!confirm('ยืนยันยกเลิกคำขอนี้ใช่หรือไม่?')) return;
 
@@ -259,6 +347,7 @@ async function cancelMerchantRequest(requestId, userId = '') {
 }
 
 async function deleteMerchantRequest(requestId, userId = '') {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
     if (!confirm('ยืนยันลบรายการคำขอนี้ออกจากตารางใช่หรือไม่?')) return;
 
@@ -292,6 +381,7 @@ async function deleteMerchantRequest(requestId, userId = '') {
 }
 
 async function revokeMerchantPermission(requestId, userId) {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !requestId) return;
     if (!confirm('ยืนยันถอนสิทธิ์ผู้ประกอบการและลบรายการคำขอนี้ออกใช่หรือไม่?')) return;
 
@@ -330,6 +420,7 @@ async function revokeMerchantPermission(requestId, userId) {
  * ช่วยอัปโหลดไฟล์รูปขึ้น Storage Bucket เดิม (store-banners)
  * ========================================================= */
 async function uploadImageToStoreBanners(file, folderName = 'online-rewards') {
+    if (!ensureAdminOrBlock()) return null;
     if (!file || !adminSupabase?.storage) return null;
 
     const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
@@ -358,6 +449,7 @@ async function uploadImageToStoreBanners(file, folderName = 'online-rewards') {
  * ========================================================= */
 async function handleCreateOnlineReward(event) {
     event.preventDefault();
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase) {
         alert('ไม่พบ Supabase Client');
         return;
@@ -429,6 +521,8 @@ async function handleCreateOnlineReward(event) {
 }
 
 async function loadOnlineRewards() {
+    if (!isVerifiedAdmin) return;
+
     const tbody = document.getElementById('online-rewards-tbody');
     if (!adminSupabase) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="empty">ไม่พบ Supabase Client</td></tr>';
@@ -510,6 +604,7 @@ function renderOnlineRewardsTable() {
 }
 
 async function toggleOnlineRewardActive(campaignId, currentlyActive) {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !campaignId) return;
     const nextActive = !currentlyActive;
 
@@ -533,6 +628,7 @@ async function toggleOnlineRewardActive(campaignId, currentlyActive) {
  * ส่วนที่ 3: จัดการคำขอแลกของรางวัล (reward_claims) & ปิดรายการ
  * ========================================================= */
 function switchClaimTab(tabName) {
+    if (!ensureAdminOrBlock()) return;
     currentClaimTab = ['pending', 'completed', 'cancelled'].includes(tabName) ? tabName : 'pending';
     document.getElementById('claim-tab-pending')?.classList.toggle('active', currentClaimTab === 'pending');
     document.getElementById('claim-tab-completed')?.classList.toggle('active', currentClaimTab === 'completed');
@@ -541,6 +637,8 @@ function switchClaimTab(tabName) {
 }
 
 async function loadRewardClaims() {
+    if (!isVerifiedAdmin) return;
+
     const tbody = document.getElementById('reward-claims-tbody');
     if (!adminSupabase) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="empty">ไม่พบ Supabase Client</td></tr>';
@@ -681,6 +779,7 @@ function renderRewardClaimsTable() {
 }
 
 function openFulfillModal(claimId) {
+    if (!ensureAdminOrBlock()) return;
     const claim = allRewardClaims.find((c) => c.id === claimId);
     if (!claim) return;
 
@@ -715,6 +814,7 @@ function handleModalBackdropClick(event) {
 
 async function handleConfirmFulfillClaim(event) {
     event.preventDefault();
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase) return;
 
     const claimId = document.getElementById('fulfill-claim-id')?.value;
@@ -788,6 +888,7 @@ async function handleConfirmFulfillClaim(event) {
 }
 
 async function cancelRewardClaim(claimId) {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !claimId) return;
     if (!confirm('ยืนยันยกเลิกคำขอแลกของรางวัลนี้ใช่หรือไม่?')) return;
 
@@ -805,6 +906,7 @@ async function cancelRewardClaim(claimId) {
 }
 
 async function deleteRewardClaim(claimId) {
+    if (!ensureAdminOrBlock()) return;
     if (!adminSupabase || !claimId) return;
     if (!confirm('ยืนยันลบรายการคำขอนี้ใช่หรือไม่?')) return;
 
@@ -822,7 +924,12 @@ async function deleteRewardClaim(claimId) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-    await checkAdminSessionLabel();
+    const allowed = await verifyAdminAccess();
+    if (!allowed) {
+        renderUnauthorizedView();
+        return;
+    }
+
     await Promise.all([
         loadMerchantRequests(),
         loadOnlineRewards(),

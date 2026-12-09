@@ -307,7 +307,6 @@ function getCurrentClanWarPeriod() {
     const yearStart = new Date(Date.UTC(utcDate.getUTCFullYear(), 0, 1));
     const weekNo = Math.ceil((((utcDate - yearStart) / 86400000) + 1) / 7);
 
-    // วันจันทร์ 00:00 น. ถึง วันอาทิตย์ 23:59:59 น. ของสัปดาห์ปัจจุบัน
     const monday = new Date(now);
     const diffToMonday = (now.getDay() + 6) % 7;
     monday.setDate(now.getDate() - diffToMonday);
@@ -377,12 +376,12 @@ function syncUserClanSummaryBanner() {
                 : 'สมาชิก';
         const tagStr = c.tag ? ` [${c.tag}]` : '';
         displayEl.innerHTML = `
-          <span style="display:inline-flex; align-items:center; gap:7px; vertical-align:middle;">
+          <span class="cw-banner-clan-inner">
             ${renderClanMythicBadge(levelState.level, { size: 28, accentColor: c.accent_color || levelState.tier.color })}
             <span>${escapeHtmlClan(c.name)}${escapeHtmlClan(tagStr)}</span>
           </span>
         `;
-        displayEl.style.color = c.accent_color || '#16a34a';
+        displayEl.style.color = '#15803d';
         if (subEl) {
             subEl.textContent = `Lv.${levelState.level} (${levelState.tier.mythicName}) • ${roleLabel} • แต้มช่วยทีม ${Number(userClanMembership.contribution_score || 0).toLocaleString()}`;
         }
@@ -392,7 +391,7 @@ function syncUserClanSummaryBanner() {
         }
     } else {
         displayEl.innerHTML = '🚩 ยังไม่มีสังกัดแคลน';
-        displayEl.style.color = '#6b7280';
+        displayEl.style.color = '#64748b';
         if (subEl) subEl.textContent = 'เข้าร่วมแคลนหรือสร้างแคลนของตัวเองฟรีเพื่อร่วมศึกสงคราม';
         if (actionBtn) {
             actionBtn.textContent = '+ สร้าง/หาแคลน';
@@ -420,6 +419,7 @@ async function switchClanSectionTab(tabName) {
         const btn = document.getElementById(`clan-nav-${t}`);
         if (!btn) return;
         const isActive = t === tabName;
+        btn.classList.toggle('cw-tab-active', isActive);
         btn.style.background = isActive ? '#168039' : '#ffffff';
         btn.style.color = isActive ? '#ffffff' : '#4b5563';
         btn.style.borderColor = isActive ? '#168039' : '#e5e7eb';
@@ -447,19 +447,23 @@ function switchLeaderboardTab(sortMode) {
     const distBtn = document.getElementById('lb-tab-dist');
 
     if (areaBtn) {
-        areaBtn.style.background = activeWarSortMode === 'score' ? '#22c55e' : '#fff';
-        areaBtn.style.color = activeWarSortMode === 'score' ? '#fff' : '#4b5563';
+        areaBtn.classList.toggle('cw-sort-active', activeWarSortMode === 'score');
+        areaBtn.style.background = activeWarSortMode === 'score' ? '#dcfce7' : '#ffffff';
+        areaBtn.style.color = activeWarSortMode === 'score' ? '#15803d' : '#475569';
+        areaBtn.style.borderColor = activeWarSortMode === 'score' ? '#86efac' : '#e2e8f0';
     }
     if (distBtn) {
-        distBtn.style.background = activeWarSortMode === 'distance' ? '#22c55e' : '#fff';
-        distBtn.style.color = activeWarSortMode === 'distance' ? '#fff' : '#4b5563';
+        distBtn.classList.toggle('cw-sort-active', activeWarSortMode === 'distance');
+        distBtn.style.background = activeWarSortMode === 'distance' ? '#dcfce7' : '#ffffff';
+        distBtn.style.color = activeWarSortMode === 'distance' ? '#15803d' : '#475569';
+        distBtn.style.borderColor = activeWarSortMode === 'distance' ? '#86efac' : '#e2e8f0';
     }
 
     loadClanWarLeaderboard(activeWarSortMode);
 }
 
 // ============================================================================
-// 4. ตารางอันดับสงครามแคลน (Clan War Leaderboard)
+// 4. ตารางอันดับสงครามแคลน (Clan War Leaderboard — โทนสว่างกลมกลืนกับแอป)
 // ============================================================================
 async function loadClanWarLeaderboard(sortMode = 'score') {
     const container = document.getElementById('leaderboard-list-container');
@@ -469,7 +473,7 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
     const warTitleEl = document.getElementById('clan-war-period-title');
     if (warTitleEl) warTitleEl.textContent = war.warTitle;
 
-    container.innerHTML = '<div style="text-align:center; color:#9ca3af; padding:36px 0;">⏳ กำลังโหลดตารางอันดับสงครามแคลน...</div>';
+    container.innerHTML = '<div class="cw-loading-box">⏳ กำลังโหลดตารางอันดับสงครามแคลน...</div>';
 
     try {
         const orderCol = sortMode === 'distance' ? 'distance_meters' : 'score';
@@ -486,12 +490,11 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
 
         if (validRows.length === 0) {
             container.innerHTML = `
-        <div style="background:#fff; border-radius:16px; padding:28px 16px; text-align:center; border:1px solid #f3f4f6;">
-          <div style="font-size:32px; margin-bottom:8px;">⚔️</div>
-          <div style="font-size:14px; font-weight:700; color:#1f2937; margin-bottom:4px;">ยังไม่มีแคลนทำคะแนนในรอบนี้</div>
-          <div style="font-size:12px; color:#6b7280; margin-bottom:14px;">สร้างแคลนหรือเข้าร่วมแคลนแล้วออกไปเดิน/วิ่งเพื่อเปิดศึกแรกของสัปดาห์!</div>
-          <button type="button" onclick="switchClanSectionTab('discover')"
-            style="background:#168039; color:#fff; border:none; padding:9px 16px; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer;">
+        <div class="cw-light-card cw-empty-state">
+          <div class="cw-empty-icon">⚔️</div>
+          <div class="cw-empty-title">ยังไม่มีแคลนทำคะแนนในรอบนี้</div>
+          <div class="cw-empty-sub">สร้างแคลนหรือเข้าร่วมแคลนแล้วออกไปเดิน/วิ่งเพื่อเปิดศึกแรกของสัปดาห์!</div>
+          <button type="button" onclick="switchClanSectionTab('discover')" class="cw-btn-primary-sm">
             ค้นหา / สร้างแคลนเลย
           </button>
         </div>
@@ -519,28 +522,36 @@ async function loadClanWarLeaderboard(sortMode = 'score') {
                 ? `${Number(item.score || 0).toLocaleString()} แต้ม • ยึด ${item.captured_count || 0} โซน`
                 : `${distKm} กม. • ยึด ${item.captured_count || 0} โซน`;
 
+            const cardStateClass = [
+                'cw-light-card',
+                'cw-rank-card',
+                idx === 0 ? 'cw-top-1' : '',
+                isMyClan ? 'cw-is-mine' : ''
+            ].filter(Boolean).join(' ');
+
             return `
-        <div style="background:${isMyClan ? '#f0fdf4' : '#fff'}; border-radius:14px; padding:12px 14px; margin-bottom:9px; display:flex; justify-content:space-between; align-items:center; border:1.5px solid ${isMyClan ? '#22c55e' : '#f3f4f6'}; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-            <span style="font-size:16px; font-weight:800; min-width:28px; text-align:center; color:#eab308;">${rankBadge}</span>
-            ${renderClanMythicBadge(displayLevel, { size: 40, accentColor: c.accent_color || tierInfo.color })}
-            <div style="min-width:0;">
-              <div style="font-size:13.5px; font-weight:700; color:#1f2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                ${escapeHtmlClan(c.name)} ${c.tag ? `<span style="font-size:11px; color:#6b7280;">[${escapeHtmlClan(c.tag)}]</span>` : ''}
-                ${isMyClan ? '<span style="font-size:10px; background:#22c55e; color:#fff; padding:1px 6px; border-radius:8px; margin-left:4px;">ทีมคุณ</span>' : ''}
+        <div class="${cardStateClass}">
+          <div class="cw-row-between">
+            <div class="cw-row-left">
+              <span class="cw-rank-pos">${rankBadge}</span>
+              ${renderClanMythicBadge(displayLevel, { size: 42, accentColor: c.accent_color || tierInfo.color })}
+              <div class="cw-minw-0">
+                <div class="cw-item-title">
+                  <span>${escapeHtmlClan(c.name)}</span>
+                  ${c.tag ? `<span class="cw-tag-muted">[${escapeHtmlClan(c.tag)}]</span>` : ''}
+                  ${isMyClan ? '<span class="cw-badge-green">ทีมคุณ</span>' : ''}
+                </div>
+                <div class="cw-item-sub">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • ${subMetric}</div>
               </div>
-              <div style="font-size:11px; color:#6b7280;">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • ${subMetric}</div>
             </div>
-          </div>
-          <div style="text-align:right; flex-shrink:0; margin-left:8px;">
-            <div style="font-size:14px; font-weight:800; color:#168039;">${mainMetric}</div>
+            <div class="cw-metric-val">${mainMetric}</div>
           </div>
         </div>
       `;
         }).join('');
     } catch (err) {
         console.error('loadClanWarLeaderboard error:', err);
-        container.innerHTML = '<div style="text-align:center; color:#ef4444; padding:24px;">❌ โหลดตารางอันดับไม่สำเร็จ</div>';
+        container.innerHTML = '<div class="cw-error-box">❌ โหลดตารางอันดับไม่สำเร็จ</div>';
     }
 }
 
@@ -598,7 +609,7 @@ async function renderDiscoverAndCreateClanSection() {
     const container = document.getElementById('leaderboard-list-container');
     if (!container || !supabaseClient) return;
 
-    container.innerHTML = '<div style="text-align:center; color:#9ca3af; padding:32px 0;">⏳ กำลังตรวจสอบคุณสมบัติและรายชื่อแคลน...</div>';
+    container.innerHTML = '<div class="cw-loading-box">⏳ กำลังตรวจสอบคุณสมบัติและรายชื่อแคลน...</div>';
 
     const status = await checkClanCreationEligibility();
     const { data: clansList } = await supabaseClient
@@ -622,37 +633,37 @@ async function renderDiscoverAndCreateClanSection() {
     let createBoxHtml = '';
     if (status.hasClan) {
         createBoxHtml = `
-      <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:16px; padding:14px; margin-bottom:16px; font-size:12px; color:#15803d;">
+      <div class="cw-already-joined-banner">
         ✅ คุณมีสังกัดแคลน <b>${escapeHtmlClan(userClanMembership.clan.name)}</b> อยู่แล้ว (หากต้องการสร้างหรือย้ายแคลน ต้องออกจากแคลนเดิมก่อน)
       </div>
     `;
     } else {
         createBoxHtml = `
-      <div style="background:#fff; border-radius:16px; padding:16px; margin-bottom:16px; border:1px solid #e5e7eb; box-shadow:0 2px 10px rgba(0,0,0,0.03);">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <div style="font-size:15px; font-weight:800; color:#1f2937;">🏰 ก่อตั้งแคลนของคุณ (ฟรี 100%)</div>
-          <span style="font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px; background:${status.eligible ? '#dcfce7' : '#fef3c7'}; color:${status.eligible ? '#15803d' : '#b45309'};">
+      <div class="cw-light-card cw-create-box">
+        <div class="cw-row-between">
+          <div class="cw-item-title" style="font-size:15px;">🏰 ก่อตั้งแคลนของคุณ (ฟรี 100%)</div>
+          <span class="${status.eligible ? 'cw-badge-green' : 'cw-badge-amber'}">
             ${status.eligible ? 'ผ่านเกณฑ์ครบแล้ว' : 'ยังไม่ครบเกณฑ์'}
           </span>
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:12px; font-size:11px;">
-          <div style="background:${status.passLevel ? '#f0fdf4' : '#f9fafb'}; border:1px solid ${status.passLevel ? '#86efac' : '#e5e7eb'}; border-radius:10px; padding:8px; text-align:center;">
-            <div style="color:#6b7280;">เลเวล ≥ ${CLAN_CREATE_RULES.minLevel}</div>
-            <div style="font-weight:800; color:${status.passLevel ? '#16a34a' : '#374151'}; margin-top:2px;">Lv.${status.level} ${status.passLevel ? '✓' : ''}</div>
+        <div class="cw-req-grid">
+          <div class="cw-req-box ${status.passLevel ? 'is-pass' : ''}">
+            <div class="cw-req-label">เลเวล ≥ ${CLAN_CREATE_RULES.minLevel}</div>
+            <div class="cw-req-val">Lv.${status.level} ${status.passLevel ? '✓' : ''}</div>
           </div>
-          <div style="background:${status.passDist ? '#f0fdf4' : '#f9fafb'}; border:1px solid ${status.passDist ? '#86efac' : '#e5e7eb'}; border-radius:10px; padding:8px; text-align:center;">
-            <div style="color:#6b7280;">ระยะสะสม ≥ ${CLAN_CREATE_RULES.minDistanceKm} กม.</div>
-            <div style="font-weight:800; color:${status.passDist ? '#16a34a' : '#374151'}; margin-top:2px;">${status.totalDistKm.toFixed(1)} กม. ${status.passDist ? '✓' : ''}</div>
+          <div class="cw-req-box ${status.passDist ? 'is-pass' : ''}">
+            <div class="cw-req-label">ระยะ ≥ ${CLAN_CREATE_RULES.minDistanceKm} กม.</div>
+            <div class="cw-req-val">${status.totalDistKm.toFixed(1)} กม. ${status.passDist ? '✓' : ''}</div>
           </div>
-          <div style="background:${status.passCount ? '#f0fdf4' : '#f9fafb'}; border:1px solid ${status.passCount ? '#86efac' : '#e5e7eb'}; border-radius:10px; padding:8px; text-align:center;">
-            <div style="color:#6b7280;">กิจกรรม ≥ ${CLAN_CREATE_RULES.minJourneys} ครั้ง</div>
-            <div style="font-weight:800; color:${status.passCount ? '#16a34a' : '#374151'}; margin-top:2px;">${status.totalJourneys} ครั้ง ${status.passCount ? '✓' : ''}</div>
+          <div class="cw-req-box ${status.passCount ? 'is-pass' : ''}">
+            <div class="cw-req-label">กิจกรรม ≥ ${CLAN_CREATE_RULES.minJourneys} ครั้ง</div>
+            <div class="cw-req-val">${status.totalJourneys} ครั้ง ${status.passCount ? '✓' : ''}</div>
           </div>
         </div>
 
         <button type="button" onclick="openCreateClanModal()" ${status.eligible ? '' : 'disabled'}
-          style="width:100%; padding:11px; border:none; border-radius:12px; font-size:13px; font-weight:800; cursor:${status.eligible ? 'pointer' : 'not-allowed'}; background:${status.eligible ? 'linear-gradient(90deg, #0E4D24, #168039)' : '#e5e7eb'}; color:${status.eligible ? '#fff' : '#9ca3af'};">
+          class="cw-btn-create ${status.eligible ? 'is-ready' : 'is-locked'}">
           ${status.eligible ? '✨ สร้างแคลนของฉันเลย' : '🔒 วิ่งสะสมให้ครบตามเกณฑ์เพื่อปลดล็อกการสร้างแคลน'}
         </button>
       </div>
@@ -660,7 +671,7 @@ async function renderDiscoverAndCreateClanSection() {
     }
 
     const clansHtml = (clansList || []).length === 0
-        ? '<div style="text-align:center; color:#9ca3af; padding:24px;">ยังไม่มีแคลนเปิดรับสมัครในขณะนี้</div>'
+        ? '<div class="cw-loading-box">ยังไม่มีแคลนเปิดรับสมัครในขณะนี้</div>'
         : (clansList || []).map(c => {
             const levelState = calculateClanLevelState(c.total_xp || 0);
             const displayLevel = c.total_xp !== undefined && c.total_xp !== null
@@ -675,43 +686,45 @@ async function renderDiscoverAndCreateClanSection() {
 
             let btnHtml = '';
             if (isMine) {
-                btnHtml = `<span style="font-size:11px; font-weight:700; color:#16a34a;">แคลนของคุณ</span>`;
+                btnHtml = `<span class="cw-badge-green">แคลนของคุณ</span>`;
             } else if (status.hasClan) {
-                btnHtml = `<span style="font-size:11px; color:#9ca3af;">มีแคลนแล้ว</span>`;
+                btnHtml = `<span class="cw-muted-status">มีแคลนแล้ว</span>`;
             } else if (c.join_mode === 'closed' || isFull) {
-                btnHtml = `<span style="font-size:11px; color:#ef4444; font-weight:600;">${isFull ? 'เต็มแล้ว' : 'ปิดรับ'}</span>`;
+                btnHtml = `<span class="cw-badge-red">${isFull ? 'เต็มแล้ว' : 'ปิดรับ'}</span>`;
             } else if (isPending) {
-                btnHtml = `<span style="font-size:11px; background:#fef3c7; color:#b45309; padding:5px 10px; border-radius:8px; font-weight:700;">รออนุมัติ</span>`;
+                btnHtml = `<span class="cw-badge-amber">รออนุมัติ</span>`;
             } else {
                 const btnText = c.join_mode === 'open' ? 'เข้าร่วม' : 'ขอเข้าร่วม';
                 btnHtml = `
-            <button type="button" onclick="joinOrRequestClan('${c.id}', '${c.join_mode}')"
-              style="background:#168039; color:#fff; border:none; padding:7px 12px; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer;">
+            <button type="button" onclick="joinOrRequestClan('${c.id}', '${c.join_mode}')" class="cw-btn-join">
               ${btnText}
             </button>
           `;
             }
 
             return `
-          <div style="background:#fff; border-radius:14px; padding:13px; margin-bottom:10px; border:1px solid #f3f4f6; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-              ${renderClanMythicBadge(displayLevel, { size: 42, accentColor: c.accent_color || tierInfo.color })}
-              <div style="min-width:0;">
-                <div style="font-size:14px; font-weight:700; color:#1f2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                  ${escapeHtmlClan(c.name)} ${c.tag ? `<span style="font-size:11px; color:#6b7280;">[${escapeHtmlClan(c.tag)}]</span>` : ''}
+          <div class="cw-light-card">
+            <div class="cw-row-between">
+              <div class="cw-row-left">
+                ${renderClanMythicBadge(displayLevel, { size: 42, accentColor: c.accent_color || tierInfo.color })}
+                <div class="cw-minw-0">
+                  <div class="cw-item-title">
+                    <span>${escapeHtmlClan(c.name)}</span>
+                    ${c.tag ? `<span class="cw-tag-muted">[${escapeHtmlClan(c.tag)}]</span>` : ''}
+                  </div>
+                  <div class="cw-item-sub">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • สมาชิก ${memberCount}/${c.max_members} คน • ${c.join_mode === 'open' ? 'เปิดรับทันที' : c.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
+                  ${c.motto ? `<div class="cw-motto-quote">"${escapeHtmlClan(c.motto)}"</div>` : ''}
                 </div>
-                <div style="font-size:11px; color:#6b7280;">Lv.${displayLevel} • ${escapeHtmlClan(tierInfo.mythicName)} • สมาชิก ${memberCount}/${c.max_members} คน • ${c.join_mode === 'open' ? 'เปิดรับทันที' : c.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
-                ${c.motto ? `<div style="font-size:11px; color:#4b5563; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">"${escapeHtmlClan(c.motto)}"</div>` : ''}
               </div>
+              <div class="cw-shrink-0">${btnHtml}</div>
             </div>
-            <div style="flex-shrink:0;">${btnHtml}</div>
           </div>
         `;
         }).join('');
 
     container.innerHTML = `
     ${createBoxHtml}
-    <div style="font-size:13px; font-weight:700; color:#374151; margin-bottom:10px;">🔎 รายชื่อแคลนทั้งหมด</div>
+    <div class="cw-section-heading">🔎 รายชื่อแคลนทั้งหมด</div>
     ${clansHtml}
   `;
 }
@@ -789,7 +802,6 @@ async function handleCreateClanSubmit(event) {
             return;
         }
 
-        // สร้างแถวคะแนนเริ่มต้นในรอบสงครามปัจจุบันทันที
         const war = getCurrentClanWarPeriod();
         await supabaseClient.from('clan_war_scores').upsert([{
             war_key: war.warKey,
@@ -865,7 +877,7 @@ async function joinOrRequestClan(clanId, joinMode) {
 }
 
 // ============================================================================
-// 7. หน้าจัดการแคลนของฉัน (รายชื่อสมาชิก + อนุมัติคำขอ + ปรับยศ/เตะ/ออก)
+// 7. หน้าจัดการแคลนของฉัน (โปรไฟล์ + กรอบรายบุคคลของสมาชิก + โทนสว่าง)
 // ============================================================================
 async function renderMyClanSection() {
     const container = document.getElementById('leaderboard-list-container');
@@ -873,12 +885,11 @@ async function renderMyClanSection() {
 
     if (!userClanMembership || !userClanMembership.clan) {
         container.innerHTML = `
-      <div style="background:#fff; border-radius:16px; padding:28px 16px; text-align:center; border:1px solid #f3f4f6;">
-        <div style="font-size:34px; margin-bottom:8px;">🛡️</div>
-        <div style="font-size:15px; font-weight:700; color:#1f2937; margin-bottom:4px;">คุณยังไม่ได้สังกัดแคลน</div>
-        <div style="font-size:12px; color:#6b7280; margin-bottom:14px;">เลือกเข้าร่วมแคลนที่เปิดรับ หรือสะสมระยะทางให้ครบเกณฑ์เพื่อก่อตั้งแคลนของตัวเอง</div>
-        <button type="button" onclick="switchClanSectionTab('discover')"
-          style="background:#168039; color:#fff; border:none; padding:10px 18px; border-radius:12px; font-size:13px; font-weight:700; cursor:pointer;">
+      <div class="cw-light-card cw-empty-state">
+        <div class="cw-empty-icon">🛡️</div>
+        <div class="cw-empty-title">คุณยังไม่ได้สังกัดแคลน</div>
+        <div class="cw-empty-sub">เลือกเข้าร่วมแคลนที่เปิดรับ หรือสะสมระยะทางให้ครบเกณฑ์เพื่อก่อตั้งแคลนของตัวเอง</div>
+        <button type="button" onclick="switchClanSectionTab('discover')" class="cw-btn-primary-sm">
           ไปหน้าค้นหา & สร้างแคลน
         </button>
       </div>
@@ -892,7 +903,7 @@ async function renderMyClanSection() {
     const isOfficer = myRole === 'leader' || myRole === 'co_leader';
     const isLeader = myRole === 'leader';
 
-    container.innerHTML = '<div style="text-align:center; color:#9ca3af; padding:32px 0;">⏳ กำลังโหลดข้อมูลแคลนและสมาชิก...</div>';
+    container.innerHTML = '<div class="cw-loading-box">⏳ กำลังโหลดข้อมูลแคลนและสมาชิก...</div>';
 
     try {
         const formatMemberLabel = (p, fallback = 'นักวิ่ง KaoKhet') => {
@@ -908,12 +919,37 @@ async function renderMyClanSection() {
             .order('contribution_score', { ascending: false });
 
         const memberIds = (members || []).map(m => m.user_id);
-        const { data: profilesData } = memberIds.length > 0
-            ? await supabaseClient.from('profiles').select('id, email, display_name, level').in('id', memberIds)
-            : { data: [] };
+
+        // ดึงข้อมูลโปรไฟล์และกรอบส่วนตัวของสมาชิกทุกคนในแคลนพร้อมกัน
+        const [{ data: profilesData }, { data: ownedPersonalRows }, { data: personalFramesCatalog }] = await Promise.all([
+            memberIds.length > 0
+                ? supabaseClient
+                    .from('profiles')
+                    .select('id, email, display_name, level, avatar_type, avatar_preset, avatar_url, equipped_personal_frame_id')
+                    .in('id', memberIds)
+                : Promise.resolve({ data: [] }),
+            memberIds.length > 0
+                ? supabaseClient
+                    .from('user_personal_frames')
+                    .select('*')
+                    .in('user_id', memberIds)
+                : Promise.resolve({ data: [] }),
+            supabaseClient
+                .from('personal_frames')
+                .select('*')
+        ]);
 
         const profileMap = {};
         (profilesData || []).forEach(p => { profileMap[p.id] = p; });
+
+        // จับคู่ (user_id + frame_id) -> แถวการครอบครองกรอบส่วนตัวเพื่อตรวจวันหมดอายุของแต่ละคน
+        const memberOwnedFrameLookup = new Map();
+        (ownedPersonalRows || []).forEach(row => {
+            const fId = row.frame_id || row.item_id;
+            if (row.user_id && fId) {
+                memberOwnedFrameLookup.set(`${row.user_id}::${fId}`, row);
+            }
+        });
 
         let pendingSectionHtml = '';
         if (isOfficer) {
@@ -933,21 +969,19 @@ async function renderMyClanSection() {
 
             if (pendingReqs && pendingReqs.length > 0) {
                 pendingSectionHtml = `
-          <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:16px; padding:14px; margin-bottom:14px;">
-            <div style="font-size:13px; font-weight:800; color:#92400e; margin-bottom:8px;">📩 คำขอเข้าร่วมแคลน (${pendingReqs.length})</div>
+          <div class="cw-pending-card">
+            <div class="cw-pending-title">📩 คำขอเข้าร่วมแคลน (${pendingReqs.length})</div>
             ${pendingReqs.map(req => {
                     const p = reqProfileMap[req.user_id] || {};
                     return `
-                <div style="background:#fff; border-radius:10px; padding:10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                  <div style="min-width:0;">
-                    <div style="font-size:12.5px; font-weight:700; color:#1f2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlClan(formatMemberLabel(p, req.user_id))}</div>
-                    <div style="font-size:11px; color:#6b7280;">Lv.${p.level || 1}</div>
+                <div class="cw-pending-row">
+                  <div class="cw-minw-0">
+                    <div class="cw-pending-name">${escapeHtmlClan(formatMemberLabel(p, req.user_id))}</div>
+                    <div class="cw-item-sub">Lv.${p.level || 1}</div>
                   </div>
-                  <div style="display:flex; gap:6px; flex-shrink:0;">
-                    <button type="button" onclick="reviewClanJoinRequest('${req.id}', '${req.user_id}', 'approved')"
-                      style="background:#22c55e; color:#fff; border:none; padding:5px 10px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer;">รับเข้าทีม</button>
-                    <button type="button" onclick="reviewClanJoinRequest('${req.id}', '${req.user_id}', 'rejected')"
-                      style="background:#f3f4f6; color:#ef4444; border:none; padding:5px 10px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer;">ปฏิเสธ</button>
+                  <div class="cw-action-mini-row">
+                    <button type="button" onclick="reviewClanJoinRequest('${req.id}', '${req.user_id}', 'approved')" class="cw-btn-approve">รับเข้าทีม</button>
+                    <button type="button" onclick="reviewClanJoinRequest('${req.id}', '${req.user_id}', 'rejected')" class="cw-btn-reject">ปฏิเสธ</button>
                   </div>
                 </div>
               `;
@@ -957,6 +991,47 @@ async function renderMyClanSection() {
             }
         }
 
+        const clanFrames = getUnlockedClanFramesForLevel(levelState.level);
+        const currentEquippedTier = Number(userClanMembership?.equipped_clan_frame_tier) || null;
+        const previewAvatar =
+            profileMap[currentUser?.id]?.avatar_url ||
+            currentProfile?.avatar_url ||
+            'assets/default-avatar.png';
+
+        const clanFrameVaultHtml = `
+      <div class="cw-light-card cw-vault-card">
+        <div class="cw-row-between" style="margin-bottom:10px;">
+          <div class="cw-item-title">🖼️ คลังกรอบประจำแคลน</div>
+          <button type="button" onclick="equipClanFrameTier(null).then(() => renderMyClanSection())" class="cw-btn-unequip">
+            ถอดกรอบแคลน
+          </button>
+        </div>
+
+        <div class="cw-vault-grid">
+          ${clanFrames.map(f => {
+            const isEquipped = currentEquippedTier === f.tier;
+            return `
+                <div class="cw-vault-item ${isEquipped ? 'is-equipped' : ''} ${f.unlocked ? '' : 'is-locked'}">
+                  ${renderAvatarWithClanFrame({
+                avatarUrl: previewAvatar,
+                frameTier: f.tier,
+                size: 64,
+                alt: f.mythicName
+            })}
+                  <div class="cw-vault-name">ขั้น ${f.tier}: ${escapeHtmlClan(f.mythicName)}</div>
+                  <div class="cw-vault-lv">แคลน Lv.${f.minLevel}+</div>
+                  <button type="button" ${f.unlocked ? '' : 'disabled'}
+                    onclick="equipClanFrameTier(${f.tier}).then(() => renderMyClanSection())"
+                    class="cw-vault-btn ${isEquipped ? 'is-equipped' : f.unlocked ? 'is-ready' : 'is-disabled'}">
+                    ${isEquipped ? '✓ กำลังใส่อยู่' : f.unlocked ? 'สวมใส่' : 'ยังไม่ปลดล็อก'}
+                  </button>
+                </div>
+              `;
+        }).join('')}
+        </div>
+      </div>
+    `;
+
         const xpLabelRight = levelState.isMaxLevel
             ? `Lv.${CLAN_MAX_LEVEL} (สูงสุด) • ${levelState.totalXp.toLocaleString()} XP`
             : `${levelState.currentLevelXp.toLocaleString()} / ${levelState.nextLevelXp.toLocaleString()} XP (รวม ${levelState.totalXp.toLocaleString()})`;
@@ -965,10 +1040,26 @@ async function renderMyClanSection() {
             const p = profileMap[m.user_id] || {};
             const isMe = m.user_id === currentUser.id;
             const roleBadge = m.role === 'leader'
-                ? '<span style="background:#fef3c7; color:#b45309; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700;">👑 หัวแคลน</span>'
+                ? '<span class="cw-badge-amber">👑 หัวแคลน</span>'
                 : m.role === 'co_leader'
-                    ? '<span style="background:#dbeafe; color:#1d4ed8; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700;">⭐ รองหัวแคลน</span>'
-                    : '<span style="background:#f3f4f6; color:#6b7280; padding:2px 6px; border-radius:6px; font-size:10px;">สมาชิก</span>';
+                    ? '<span class="cw-badge-green">⭐ รองหัวแคลน</span>'
+                    : '<span class="cw-badge-neutral">สมาชิก</span>';
+
+            const ownedPersonalRow = p.equipped_personal_frame_id
+                ? memberOwnedFrameLookup.get(`${m.user_id}::${p.equipped_personal_frame_id}`) || null
+                : null;
+
+            const avatarHtml = typeof renderMemberAvatarWithFrameHtml === 'function'
+                ? renderMemberAvatarWithFrameHtml({
+                    profile: p,
+                    memberRow: m,
+                    ownedPersonalFrameRow: ownedPersonalRow,
+                    clanLevel: levelState.level,
+                    catalog: personalFramesCatalog,
+                    size: 42,
+                    escapeHtml: escapeHtmlClan
+                })
+                : `<span class="cw-avatar-fallback">🏃</span>`;
 
             let manageBtns = '';
             if (!isMe && m.role !== 'leader') {
@@ -976,16 +1067,14 @@ async function renderMyClanSection() {
                     const nextRole = m.role === 'co_leader' ? 'member' : 'co_leader';
                     const roleBtnLabel = m.role === 'co_leader' ? 'ลดขั้น' : 'ตั้งรองฯ';
                     manageBtns += `
-            <button type="button" onclick="changeClanMemberRole('${m.id}', '${nextRole}')"
-              style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 7px; border-radius:6px; font-size:10px; font-weight:700; cursor:pointer;">
+            <button type="button" onclick="changeClanMemberRole('${m.id}', '${nextRole}')" class="cw-btn-role">
               ${roleBtnLabel}
             </button>
           `;
                 }
                 if (isOfficer) {
                     manageBtns += `
-            <button type="button" onclick="kickClanMember('${m.id}')"
-              style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:3px 7px; border-radius:6px; font-size:10px; font-weight:700; cursor:pointer;">
+            <button type="button" onclick="kickClanMember('${m.id}')" class="cw-btn-kick">
               เตะ
             </button>
           `;
@@ -993,57 +1082,63 @@ async function renderMyClanSection() {
             }
 
             return `
-        <div style="background:#fff; border-radius:12px; padding:11px 12px; margin-bottom:8px; border:1px solid #f3f4f6; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div style="min-width:0;">
-            <div style="font-size:13px; font-weight:700; color:#1f2937; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <span>#${idx + 1} ${escapeHtmlClan(formatMemberLabel(p, 'นักวิ่ง KaoKhet'))}</span>
-              ${roleBadge}
-            </div>
-            <div style="font-size:11px; color:#6b7280; margin-top:2px;">
-              ช่วยทีม ${Number(m.contribution_score || 0).toLocaleString()} แต้ม • ${((m.contribution_meters || 0) / 1000).toFixed(2)} กม. • ยึด ${m.contribution_captures || 0} โซน
+        <div class="cw-member-card">
+          <div class="cw-row-left">
+            ${avatarHtml}
+            <div class="cw-minw-0">
+              <div class="cw-item-title">
+                <span>#${idx + 1} ${escapeHtmlClan(formatMemberLabel(p, 'นักวิ่ง KaoKhet'))}</span>
+                ${roleBadge}
+              </div>
+              <div class="cw-item-sub">
+                ช่วยทีม ${Number(m.contribution_score || 0).toLocaleString()} แต้ม • ${((m.contribution_meters || 0) / 1000).toFixed(2)} กม. • ยึด ${m.contribution_captures || 0} โซน
+              </div>
             </div>
           </div>
-          <div style="display:flex; gap:4px; flex-shrink:0;">${manageBtns}</div>
+          <div class="cw-action-mini-row">${manageBtns}</div>
         </div>
       `;
         }).join('');
 
         container.innerHTML = `
-      <div style="background:linear-gradient(135deg, ${clan.accent_color || '#168039'} 0%, #0f172a 100%); color:#fff; border-radius:18px; padding:16px; margin-bottom:14px; box-shadow:0 6px 18px rgba(0,0,0,0.12);">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
-          <div style="display:flex; align-items:center; gap:12px;">
+      <div class="cw-clan-hero" style="background:linear-gradient(135deg, ${clan.accent_color || '#14532d'} 0%, #166534 58%, #0f172a 100%);">
+        <div class="cw-row-between" style="align-items:flex-start;">
+          <div class="cw-row-left">
             ${renderClanMythicBadge(levelState.level, { size: 48, accentColor: clan.accent_color || levelState.tier.color })}
             <div>
-              <div style="font-size:17px; font-weight:800;">${escapeHtmlClan(clan.name)} ${clan.tag ? `[${escapeHtmlClan(clan.tag)}]` : ''}</div>
-              <div style="font-size:11px; opacity:0.9;">Lv.${levelState.level}/${CLAN_MAX_LEVEL} • ขั้น ${levelState.tier.tier}: ${escapeHtmlClan(levelState.tier.name)} (${escapeHtmlClan(levelState.tier.mythicName)})</div>
-              <div style="font-size:11px; opacity:0.82; margin-top:2px;">สมาชิก ${(members || []).length}/${clan.max_members} คน • โหมด: ${clan.join_mode === 'open' ? 'เปิดรับทุกคน' : clan.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
+              <div class="cw-clan-hero-title">${escapeHtmlClan(clan.name)} ${clan.tag ? `[${escapeHtmlClan(clan.tag)}]` : ''}</div>
+              <div class="cw-clan-hero-sub">Lv.${levelState.level}/${CLAN_MAX_LEVEL} • ขั้น ${levelState.tier.tier}: ${escapeHtmlClan(levelState.tier.name)} (${escapeHtmlClan(levelState.tier.mythicName)})</div>
+              <div class="cw-clan-hero-meta">สมาชิก ${(members || []).length}/${clan.max_members} คน • โหมด: ${clan.join_mode === 'open' ? 'เปิดรับทุกคน' : clan.join_mode === 'approval' ? 'รออนุมัติ' : 'ปิดรับ'}</div>
             </div>
           </div>
-          <button type="button" onclick="leaveOrDisbandClan()"
-            style="background:rgba(239,68,68,0.85); color:#fff; border:none; padding:6px 10px; border-radius:9px; font-size:11px; font-weight:700; cursor:pointer;">
+          <button type="button" onclick="leaveOrDisbandClan()" class="cw-btn-disband">
             ${isLeader ? 'สลายแคลน' : 'ออกจากแคลน'}
           </button>
         </div>
-        ${clan.motto ? `<div style="font-size:12px; opacity:0.92; margin-top:10px; background:rgba(255,255,255,0.1); padding:7px 10px; border-radius:10px;">"${escapeHtmlClan(clan.motto)}"</div>` : ''}
-        <div style="margin-top:10px;">
-          <div style="display:flex; justify-content:space-between; font-size:10.5px; opacity:0.88; margin-bottom:4px;">
+        ${clan.motto ? `<div class="cw-clan-motto">"${escapeHtmlClan(clan.motto)}"</div>` : ''}
+        <div class="cw-xp-wrap">
+          <div class="cw-xp-label-row">
             <span>ค่าประสบการณ์แคลน (Clan XP)</span>
             <span>${xpLabelRight}</span>
           </div>
-          <div style="height:6px; background:rgba(255,255,255,0.2); border-radius:999px; overflow:hidden;">
-            <div style="height:100%; width:${levelState.progressPct}%; background:${levelState.tier.color};"></div>
+          <div class="cw-xp-track">
+            <div class="cw-xp-fill" style="width:${levelState.progressPct}%; background:${levelState.tier.color};"></div>
           </div>
         </div>
       </div>
 
       ${pendingSectionHtml}
+      ${clanFrameVaultHtml}
 
-      <div style="font-size:13px; font-weight:700; color:#374151; margin-bottom:8px;">👥 สมาชิกและผลงานสมทบในแคลน</div>
+      <div class="cw-section-heading">
+        <span>👥 สมาชิกและผลงานสมทบในแคลน</span>
+        <span class="cw-section-hint">กรอบ: ส่วนตัว → แคลน</span>
+      </div>
       ${membersHtml}
     `;
     } catch (err) {
         console.error('renderMyClanSection error:', err);
-        container.innerHTML = '<div style="text-align:center; color:#ef4444; padding:24px;">❌ โหลดข้อมูลแคลนไม่สำเร็จ</div>';
+        container.innerHTML = '<div class="cw-error-box">❌ โหลดข้อมูลแคลนไม่สำเร็จ</div>';
     }
 }
 
@@ -1163,10 +1258,10 @@ async function leaveOrDisbandClan() {
 // 8. บันทึกแต้มสงครามแคลนอัตโนมัติหลังวิ่งเสร็จ (เรียกจาก executeDatabaseInsert)
 // ============================================================================
 function calculateClanWarPoints({ distanceMeters = 0, steps = 0, isCaptured = false, isFairPlay = true }) {
-    if (!isFairPlay) return 0; // ไม่ผ่านเกณฑ์กันโกง -> งดบวกแต้มสงครามแคลน
-    const distPoints = Math.floor((Number(distanceMeters) || 0) / 10); // ทุก 10 เมตร = 1 แต้ม
-    const stepPoints = Math.floor((Number(steps) || 0) / 100);         // ทุก 100 ก้าว = 1 แต้ม
-    const captureBonus = isCaptured ? 250 : 0;                         // ยึดพื้นที่สำเร็จ +250 แต้ม
+    if (!isFairPlay) return 0;
+    const distPoints = Math.floor((Number(distanceMeters) || 0) / 10);
+    const stepPoints = Math.floor((Number(steps) || 0) / 100);
+    const captureBonus = isCaptured ? 250 : 0;
     return Math.max(0, distPoints + stepPoints + captureBonus);
 }
 
@@ -1185,7 +1280,6 @@ async function recordClanWarContribution({ distanceMeters = 0, steps = 0, isCapt
     const war = getCurrentClanWarPeriod();
 
     try {
-        // 1. อัปเดตผลงานสมทบรายบุคคลใน clan_members
         const nextMemberScore = (Number(userClanMembership.contribution_score) || 0) + earnedPoints;
         const nextMemberMeters = (Number(userClanMembership.contribution_meters) || 0) + Math.round(distanceMeters);
         const nextMemberSteps = (Number(userClanMembership.contribution_steps) || 0) + Math.round(steps);
@@ -1201,7 +1295,6 @@ async function recordClanWarContribution({ distanceMeters = 0, steps = 0, isCapt
             })
             .eq('id', userClanMembership.id);
 
-        // 2. อัปเดต XP และเลเวลแคลนใน clans (ตัน Lv.30, ค้างไม่ลดลง)
         const nextClanXp = (Number(clan.total_xp) || 0) + earnedPoints;
         const nextLevelState = calculateClanLevelState(nextClanXp);
         await supabaseClient
@@ -1212,7 +1305,6 @@ async function recordClanWarContribution({ distanceMeters = 0, steps = 0, isCapt
             })
             .eq('id', clan.id);
 
-        // 3. อัปเดตคะแนนประจำรอบสงครามใน clan_war_scores
         const { data: existingWarRow } = await supabaseClient
             .from('clan_war_scores')
             .select('*')
@@ -1253,4 +1345,96 @@ async function recordClanWarContribution({ distanceMeters = 0, steps = 0, isCapt
     } catch (err) {
         console.error('recordClanWarContribution error:', err);
     }
+}
+
+const CLAN_FRAME_ASSETS = {
+    1: 'assets-frames-clan/clan-1.png',
+    2: 'assets-frames-clan/clan-2.png',
+    3: 'assets-frames-clan/clan-3.png',
+    4: 'assets-frames-clan/clan-4.png'
+};
+
+function getClanFramePathByTier(tier) {
+    const t = Number(tier);
+    const matchedTier = CLAN_RANK_TIERS.find(item => item.tier === t);
+    return matchedTier?.frameImage || CLAN_FRAME_ASSETS[t] || null;
+}
+
+function getUnlockedClanFramesForLevel(clanLevel) {
+    const lv = Math.max(1, Math.min(CLAN_MAX_LEVEL, Number(clanLevel) || 1));
+    return CLAN_RANK_TIERS.map(tierInfo => ({
+        tier: tierInfo.tier,
+        name: tierInfo.name,
+        mythicName: tierInfo.mythicName,
+        beast: tierInfo.beast,
+        minLevel: tierInfo.minLevel,
+        maxLevel: tierInfo.maxLevel,
+        color: tierInfo.color,
+        frameImage: getClanFramePathByTier(tierInfo.tier),
+        unlocked: lv >= tierInfo.minLevel
+    }));
+}
+
+async function equipClanFrameTier(targetTier) {
+    if (!supabaseClient || !currentUser || !userClanMembership) {
+        showToast('⚠️ ต้องสังกัดแคลนก่อนจึงจะใช้กรอบแคลนได้');
+        return false;
+    }
+
+    const clanLevel = calculateClanLevelState(userClanMembership.clan?.total_xp || 0).level;
+    const normalizedTier = targetTier === null || targetTier === undefined || targetTier === ''
+        ? null
+        : Number(targetTier);
+
+    if (normalizedTier !== null) {
+        const frameInfo = getUnlockedClanFramesForLevel(clanLevel).find(f => f.tier === normalizedTier);
+        if (!frameInfo || !frameInfo.unlocked) {
+            showToast('🔒 แคลนยังไม่ถึงเลเวลที่ปลดล็อกกรอบขั้นนี้');
+            return false;
+        }
+    }
+
+    try {
+        const { error } = await supabaseClient
+            .from('clan_members')
+            .update({ equipped_clan_frame_tier: normalizedTier })
+            .eq('id', userClanMembership.id)
+            .eq('user_id', currentUser.id);
+
+        if (error) {
+            showToast('❌ เปลี่ยนกรอบแคลนไม่สำเร็จ: ' + error.message);
+            return false;
+        }
+
+        userClanMembership.equipped_clan_frame_tier = normalizedTier;
+        syncUserClanSummaryBanner();
+        showToast(normalizedTier ? `✨ สวมใส่กรอบแคลนขั้นที่ ${normalizedTier} แล้ว` : 'ถอดกรอบแคลนออกแล้ว');
+        return true;
+    } catch (err) {
+        console.error('equipClanFrameTier error:', err);
+        showToast('❌ เกิดข้อผิดพลาดในการเปลี่ยนกรอบแคลน');
+        return false;
+    }
+}
+
+function renderAvatarWithClanFrame({ avatarUrl, frameTier = null, size = 56, alt = 'Profile' }) {
+    const safeAvatar = escapeHtmlClan(avatarUrl || 'assets/default-avatar.png');
+    const safeAlt = escapeHtmlClan(alt);
+    const frameSrc = frameTier ? getClanFramePathByTier(frameTier) : null;
+    const avatarSize = Math.round(size * 0.72);
+    const frameSize = size;
+
+    const frameHtml = frameSrc
+        ? `<img src="${escapeHtmlClan(frameSrc)}" alt="กรอบแคลนขั้น ${Number(frameTier)}"
+            style="position:absolute; inset:0; width:${frameSize}px; height:${frameSize}px; object-fit:contain; pointer-events:none; z-index:2;" />`
+        : '';
+
+    return `
+      <div class="clan-avatar-frame-wrap"
+        style="position:relative; width:${frameSize}px; height:${frameSize}px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+        <img src="${safeAvatar}" alt="${safeAlt}"
+          style="width:${avatarSize}px; height:${avatarSize}px; border-radius:50%; object-fit:cover; display:block; z-index:1;" />
+        ${frameHtml}
+      </div>
+    `;
 }

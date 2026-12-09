@@ -21,21 +21,24 @@
 
 <body>
 
-  <div id="toast-notification"></div>
-
-  <!-- 🔐 หน้าที่ 0: ล็อกอิน / สมัครสมาชิก -->
-  <div id="screen-auth" class="page active">
+  <!-- ==========================================
+     🔐 หน้าล็อกอิน / สมัครสมาชิก (แสดงเมื่อยังไม่มี session)
+     ========================================== -->
+  <div id="screen-auth" class="page">
     <div class="auth-card">
-      <div style="text-align:center; margin-bottom:20px;">
-        <img src="kaokhetlogo0.png" alt="KaoKhet"
-          style="height:64px; width:auto; object-fit:contain; margin:0 auto 6px; display:block;" />
-        <p style="font-size:12px; color:#6b7280; margin-top:4px;">เดินเพื่อพื้นที่ของเรา &amp; สงครามแคลน</p>
+      <div class="kk-login-brand-head">
+        <img src="./kaokhetlogo0.png" alt="KaoKhet" class="kk-login-logo" />
+        <div class="kk-login-tagline">เข้าสู่ระบบหรือสมัครสมาชิก KaoKhet</div>
       </div>
+
       <form id="auth-form" onsubmit="handleAuthLogin(event)">
-        <input type="email" id="auth-email" placeholder="อีเมลของคุณ" class="auth-input" required />
-        <input type="password" id="auth-password" placeholder="รหัสผ่าน" class="auth-input" required />
-        <input type="text" id="auth-display-name" placeholder="ชื่อที่แสดง (ไม่บังคับ)" maxlength="40"
-          class="auth-input" />
+        <div class="kk-login-fields-grad">
+          <input type="email" id="auth-email" class="auth-input" placeholder="อีเมล" autocomplete="email" required />
+          <input type="password" id="auth-password" class="auth-input" placeholder="รหัสผ่าน"
+            autocomplete="current-password" required />
+          <input type="text" id="auth-display-name" class="auth-input" placeholder="ชื่อที่แสดง (กรณีสมัครใหม่)"
+            autocomplete="name" />
+        </div>
         <button type="submit" class="auth-btn">เข้าสู่ระบบ / สมัครสมาชิก</button>
       </form>
     </div>
@@ -45,15 +48,13 @@
      🗺️ หน้าที่ 1: แผนที่หลัก
      ========================================== -->
   <div id="screen-map" class="page">
-
     <!-- แถบด้านบน -->
-    <div class="top-bar" id="mapTopBar">
-      <button type="button" class="top-location-btn" id="top-location-btn" onclick="locateUser()"
-        title="ตำแหน่งปัจจุบัน">
-        <span>📍</span>
-        <span id="top-location-text">ตำแหน่งปัจจุบัน</span>
-      </button>
-      <div class="top-actions">
+    <div class="top-bar" id="mapTopBar" style="display:flex; align-items:center; gap:8px;">
+      <!-- แถบสถานะอุปกรณ์เสริมในแถวเดียวกับ top-bar -->
+      <div id="topDeviceStatusBar"
+        style="flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:hidden;"></div>
+
+      <div class="top-actions" style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
         <button type="button" id="btn-toggle-sound" class="top-icon-btn" onclick="toggleSoundEnabled()"
           title="เปิด/ปิดเสียงแอป">🔊</button>
         <button type="button" class="top-icon-btn" onclick="openNotificationsModal()" title="การแจ้งเตือน">
@@ -159,8 +160,7 @@
         <!-- แถบดึง -->
         <div class="drag-handle" id="dragHandle"></div>
 
-        <!-- ส่วนบน — แสดงตลอดทั้งสองระดับ -->
-
+        <!-- ส่วนบน — 4 ค่าหลัก แสดงตลอดทั้งสองระดับ -->
         <div class="stats-row">
           <div class="stat-item">
             <div class="stat-value" id="stat-distance">0.00</div>
@@ -171,12 +171,12 @@
             <div class="stat-label">เวลา</div>
           </div>
           <div class="stat-item">
-            <div class="stat-value" id="stat-steps">0</div>
-            <div class="stat-label">ก้าว</div>
+            <div class="stat-value" id="stat-pace">—</div>
+            <div class="stat-label">เพซเฉลี่ย</div>
           </div>
           <div class="stat-item">
-            <div class="stat-value" id="stat-cal">0</div>
-            <div class="stat-label">kcal</div>
+            <div class="stat-value" id="stat-heart">—</div>
+            <div class="stat-label">ชีพจร (bpm)</div>
           </div>
         </div>
 
@@ -233,34 +233,9 @@
           </div>
         </div>
 
-
-        <!-- ส่วนล่าง — แสดงเฉพาะตอนขยาย (จัด Grid 2 คอลัมน์สมดุลและเลื่อนดูได้ไม่ล้น) -->
+        <!-- ส่วนล่าง — แสดงเฉพาะตอนขยาย / สไลด์ขึ้นมา -->
         <div class="expanded-details" style="max-height: 215px; overflow-y: auto; padding-right: 2px;">
           <div class="detail-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;">
-            <div class="detail-card">
-              <div class="detail-label">ระยะทางรวม</div>
-              <div class="detail-value" id="detail-distance">0.00 กม.</div>
-            </div>
-            <div class="detail-card">
-              <div class="detail-label">เวลาที่ใช้</div>
-              <div class="detail-value" id="detail-time">00:00</div>
-            </div>
-            <div class="detail-card">
-              <div class="detail-label">เพซเฉลี่ย (Pace)</div>
-              <div class="detail-value" id="detail-pace">— min/km</div>
-            </div>
-            <div class="detail-card">
-              <div class="detail-label">ความเร็วเฉลี่ย</div>
-              <div class="detail-value" id="detail-speed">— กม./ชม.</div>
-            </div>
-            <div class="detail-card">
-              <div class="detail-label">อัตราการเต้นหัวใจ</div>
-              <div class="detail-value" id="detail-heart">— bpm</div>
-            </div>
-            <div class="detail-card">
-              <div class="detail-label">ความสูงสะสม</div>
-              <div class="detail-value" id="detail-elevation">0 ม.</div>
-            </div>
             <div class="detail-card">
               <div class="detail-label">รอบขา (Cadence)</div>
               <div class="detail-value" id="detail-cadence">0 spm</div>
@@ -272,6 +247,14 @@
             <div class="detail-card">
               <div class="detail-label">แคลอรี่</div>
               <div class="detail-value" id="detail-cal">0 kcal</div>
+            </div>
+            <div class="detail-card">
+              <div class="detail-label">ความเร็วเฉลี่ย</div>
+              <div class="detail-value" id="detail-speed">— กม./ชม.</div>
+            </div>
+            <div class="detail-card">
+              <div class="detail-label">ความสูงสะสม</div>
+              <div class="detail-value" id="detail-elevation">0 ม.</div>
             </div>
             <div class="detail-card">
               <div class="detail-label">คะแนนสะสม</div>
@@ -288,58 +271,62 @@
   <!-- ==========================================
      🏆 หน้าที่ 2: ตารางอันดับ & สงครามแคลน
      ========================================== -->
-  <div id="screen-leaderboard" class="page" style="padding:20px 16px 90px 16px; background:#f9fafb;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-      <h2 style="font-size:22px; font-weight:700; color:#1f2937; margin:0;">🏆 ตารางอันดับ &amp; สงครามแคลน</h2>
+  <div id="screen-leaderboard" class="page cw-leaderboard-page">
+    <div class="cw-page-header">
+      <h2 class="cw-page-title">🏆 ตารางอันดับ &amp; สงครามแคลน</h2>
     </div>
 
     <!-- การ์ดสรุปสังกัดแคลนของผู้ใช้ -->
-    <div
-      style="background:#fff; border-radius:16px; padding:12px 14px; margin-bottom:12px; border:1px solid #f3f4f6; display:flex; justify-content:space-between; align-items:center; gap:10px; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-      <div style="min-width:0;">
-        <div style="font-size:11px; color:#6b7280;">สังกัดแคลนของคุณ</div>
-        <div id="user-clan-display"
-          style="font-size:15px; font-weight:800; color:#168039; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-          🚩 ยังไม่มีสังกัดแคลน</div>
-        <div id="user-clan-subtext" style="font-size:11px; color:#6b7280; margin-top:2px;">
-          เข้าร่วมแคลนหรือสร้างแคลนของตัวเองฟรี</div>
+    <div class="cw-light-card cw-is-mine cw-banner-card">
+      <div class="cw-minw-0">
+        <div class="cw-banner-kicker">สังกัดแคลนของคุณ</div>
+        <div id="user-clan-display" class="cw-banner-title">
+          🚩 ยังไม่มีสังกัดแคลน
+        </div>
+        <div id="user-clan-subtext" class="cw-item-sub">
+          เข้าร่วมแคลนหรือสร้างแคลนของตัวเองฟรี
+        </div>
       </div>
       <button type="button" id="btn-clan-header-action" onclick="switchClanSectionTab('discover')"
-        style="background:#f3f4f6; border:none; padding:7px 12px; border-radius:10px; font-size:12px; font-weight:700; color:#374151; cursor:pointer; flex-shrink:0;">+
-        สร้าง/หาแคลน</button>
+        class="cw-btn-primary-sm cw-shrink-0">
+        + สร้าง/หาแคลน
+      </button>
     </div>
 
     <!-- แถบสลับหมวดหลัก 3 แท็บ -->
-    <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:12px;">
+    <div class="cw-seg-tabs">
       <button type="button" id="clan-nav-leaderboard" onclick="switchClanSectionTab('leaderboard')"
-        style="padding:9px 6px; border:1px solid #168039; border-radius:11px; font-size:12px; font-weight:700; background:#168039; color:#fff; cursor:pointer;">⚔️
-        อันดับสงคราม</button>
-      <button type="button" id="clan-nav-my-clan" onclick="switchClanSectionTab('my-clan')"
-        style="padding:9px 6px; border:1px solid #e5e7eb; border-radius:11px; font-size:12px; font-weight:700; background:#fff; color:#4b5563; cursor:pointer;">🛡️
-        แคลนของฉัน</button>
-      <button type="button" id="clan-nav-discover" onclick="switchClanSectionTab('discover')"
-        style="padding:9px 6px; border:1px solid #e5e7eb; border-radius:11px; font-size:12px; font-weight:700; background:#fff; color:#4b5563; cursor:pointer;">🏰
-        สร้าง/ค้นหา</button>
+        class="cw-seg-tab-btn cw-tab-active">
+        ⚔️ อันดับสงคราม
+      </button>
+      <button type="button" id="clan-nav-my-clan" onclick="switchClanSectionTab('my-clan')" class="cw-seg-tab-btn">
+        🛡️ แคลนของฉัน
+      </button>
+      <button type="button" id="clan-nav-discover" onclick="switchClanSectionTab('discover')" class="cw-seg-tab-btn">
+        🏰 สร้าง/ค้นหา
+      </button>
     </div>
 
     <!-- แถบตัวเรียงตารางอันดับสงครามแคลน -->
-    <div id="clan-war-sort-bar" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
-      <div id="clan-war-period-title"
-        style="font-size:11.5px; font-weight:700; color:#15803d; background:#dcfce7; padding:5px 10px; border-radius:8px; text-align:center;">
-        สงครามชิงอาณาเขตประจำสัปดาห์
+    <div id="clan-war-sort-bar" class="cw-sort-wrapper">
+      <div class="cw-period-row">
+        <span id="clan-war-period-title" class="cw-war-period-pill">
+          ⚔️ สงครามชิงอาณาเขตประจำสัปดาห์
+        </span>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div class="cw-sort-btns">
         <button type="button" id="lb-tab-area" onclick="switchLeaderboardTab('score')"
-          style="flex:1; padding:9px; border:none; border-radius:11px; font-size:12.5px; font-weight:700; background:#22c55e; color:white; cursor:pointer;">⚔️
-          คะแนนสงคราม</button>
-        <button type="button" id="lb-tab-dist" onclick="switchLeaderboardTab('distance')"
-          style="flex:1; padding:9px; border:1px solid #e5e7eb; border-radius:11px; font-size:12.5px; font-weight:700; background:#fff; color:#4b5563; cursor:pointer;">📏
-          ระยะทางรวม (กม.)</button>
+          class="cw-sort-btn cw-sort-active">
+          ⚔️ คะแนนสงคราม
+        </button>
+        <button type="button" id="lb-tab-dist" onclick="switchLeaderboardTab('distance')" class="cw-sort-btn">
+          📏 ระยะทางรวม (กม.)
+        </button>
       </div>
     </div>
 
     <div id="leaderboard-list-container">
-      <div style="text-align:center; color:#9ca3af; padding:40px 0;">⏳ กำลังโหลดตารางอันดับ...</div>
+      <div class="cw-loading-box">⏳ กำลังโหลดตารางอันดับ...</div>
     </div>
   </div>
 
@@ -523,129 +510,146 @@
   </div>
 
   <!-- ==========================================
-     👤 หน้าที่ 5: โปรไฟล์และการตั้งค่า
+     👤 หน้าที่ 5: โปรไฟล์ผู้ใช้งาน
      ========================================== -->
-  <div id="screen-profile" class="page" style="padding:20px 16px 90px 16px; background:#f9fafb;">
-    <h2>👤 โปรไฟล์ผู้ใช้งาน</h2>
+  <div id="screen-profile" class="page">
+    <div class="page-header">
+      <h2>👤 โปรไฟล์ผู้ใช้งาน</h2>
+    </div>
 
-    <div
-      style="background:linear-gradient(135deg, #22c55e 0%, #15803d 100%); border-radius:20px; padding:20px; color:white; margin-bottom:20px; box-shadow:0 4px 15px rgba(34,197,94,0.3); display:flex; align-items:center; gap:16px;">
-      <button type="button" onclick="openAvatarPickerModal()" title="เปลี่ยนรูปโปรไฟล์หรืออวาตาร์"
-        style="position:relative; width:64px; height:64px; border-radius:50%; background:#ffffff; color:#15803d; display:flex; justify-content:center; align-items:center; font-size:30px; font-weight:bold; box-shadow:0 3px 10px rgba(0,0,0,0.2); flex-shrink:0; border:2px solid rgba(255,255,255,0.85); cursor:pointer; overflow:hidden; padding:0;">
-        <img id="profile-avatar-img" src="" alt="รูปโปรไฟล์"
-          style="display:none; width:100%; height:100%; object-fit:cover;" />
-        <span id="profile-avatar-preset" style="line-height:1;">🏃</span>
-        <span
-          style="position:absolute; right:-1px; bottom:-1px; width:22px; height:22px; border-radius:50%; background:#0f172a; color:#ffffff; border:1.5px solid #ffffff; font-size:11px; display:flex; align-items:center; justify-content:center;">📷</span>
-      </button>
-      <div style="flex:1; min-width:0;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <div style="font-size:18px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"
-            id="profile-email-display">Jinjung (GSP)</div>
-          <button type="button" onclick="openEditDisplayNameModal()" title="แก้ไขชื่อที่แสดง"
-            style="background:rgba(255,255,255,0.22); border:1px solid rgba(255,255,255,0.35); color:#fff; border-radius:8px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; flex-shrink:0;">✏️
-            แก้ชื่อ</button>
+    <!-- การ์ดโปรไฟล์หลัก -->
+    <div class="p-hero-card">
+      <div class="p-hero-top">
+        <div class="p-avatar-host" data-avatar-frame-host>
+          <button type="button" class="p-avatar-btn" onclick="openProfileEditorModal('avatar')"
+            title="แก้ไขรูปโปรไฟล์หรือชื่อ">
+            <img id="profile-avatar-img" src="" alt="รูปโปรไฟล์"
+              style="display:none; width:100%; height:100%; object-fit:cover;" />
+            <span id="profile-avatar-preset" style="line-height:1;">🏃</span>
+          </button>
         </div>
-        <div style="font-size:12px; opacity:0.9; margin-top:2px;" id="profile-level-display">🔰 เลเวล 3:
-          เจ้าเมืองผู้ชำนาญการ</div>
-        <div
-          style="font-size:11px; background:rgba(255,255,255,0.2); display:inline-block; padding:2px 8px; border-radius:10px; margin-top:6px;"
-          id="profile-xp-display">⭐ สะสม 450 / 1,000 XP</div>
 
-        <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span
-            style="font-size:11px; background:rgba(0,0,0,0.22); padding:3px 8px; border-radius:8px; font-family:monospace;"
-            id="profile-userid-display">ID: กำลังโหลด...</span>
-          <button type="button" onclick="copyCurrentUserId()"
-            style="background:#ffffff; color:#15803d; border:none; border-radius:8px; padding:3px 9px; font-size:11px; font-weight:700; cursor:pointer;">📋
-            คัดลอก ID</button>
+        <div class="p-hero-info">
+          <div class="p-name-row">
+            <div class="p-name-group">
+              <div id="profile-email-display">กำลังโหลด...</div>
+              <span id="profile-role-badge">ผู้ใช้งานทั่วไป</span>
+            </div>
+
+            <!-- ปุ่มดินสอทางลัดเปิดหน้าต่างรวม -->
+            <button type="button" class="p-edit-pencil-btn" onclick="openProfileEditorModal('all')"
+              title="แก้ไขชื่อและรูปโปรไฟล์">
+              <span>✏️</span>
+              <span>แก้ไข</span>
+            </button>
+          </div>
+
+          <div id="profile-level-display">เลเวล 1 (ขั้น 1): มือใหม่หัดก้าว</div>
+
+          <div id="profile-xp-display">⭐ สะสม 0 / 300 XP (รวม 0 XP)</div>
+          <div class="p-xp-track">
+            <div id="profile-xp-fill"></div>
+          </div>
         </div>
+      </div>
+
+      <div class="p-hero-footer">
+        <div class="p-uid-group">
+          <span id="profile-userid-display">ID: กำลังโหลด...</span>
+          <button type="button" class="p-copy-id-btn" onclick="copyCurrentUserId()">📋 คัดลอก ID</button>
+        </div>
+
+        <button type="button" id="btn-open-personal-inventory" onclick="openPersonalInventoryModal()">
+          🎒 กระเป๋าไอเทม
+        </button>
       </div>
     </div>
 
-    <div
-      style="background:#fff; border-radius:16px; padding:16px; margin-bottom:16px; box-shadow:0 2px 10px rgba(0,0,0,0.03); display:flex; justify-content:space-between; align-items:center; border:1px solid #f3f4f6;">
-      <div style="display:flex; align-items:center; gap:12px;">
-        <div style="font-size:24px;">🪙</div>
+    <!-- การ์ดแต้มสะสม -->
+    <div class="p-points-card">
+      <div class="p-points-left">
+        <div class="p-coin-badge">🪙</div>
         <div>
-          <div style="font-size:11px; color:#6b7280;">แต้มสะสม KaoKhet Points</div>
-          <div id="user-points-val" style="font-size:18px; font-weight:700; color:#1f2937;">250 Points</div>
+          <div class="p-points-label">แต้มสะสม KaoKhet Points</div>
+          <div id="user-points-val">0 Points</div>
         </div>
       </div>
-      <button type="button" onclick="switchScreen('screen-sponsors')"
-        style="background:#f3f4f6; border:none; padding:8px 14px; border-radius:10px; font-size:12px; font-weight:600; color:#374151; cursor:pointer;">🎁
-        แลกรางวัล</button>
+      <button type="button" class="p-redeem-btn" onclick="switchScreen('screen-sponsors')">🎁 แลกรางวัล</button>
     </div>
 
-    <div
-      style="background:#fff; border-radius:16px; padding:8px; box-shadow:0 2px 10px rgba(0,0,0,0.03); border:1px solid #f3f4f6; margin-bottom:16px;">
-      <div onclick="openFriendsModal('friends')"
-        style="display:flex; justify-content:space-between; align-items:center; padding:14px; border-bottom:1px solid #f3f4f6; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <span style="font-size:18px;">👥</span>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:14px; font-weight:600; color:#15803d;">เพื่อน &amp; QR ของฉัน</span>
-            <span data-friend-req-badge
-              style="display:none; background:#ef4444; color:#fff; font-size:11px; padding:1px 7px; border-radius:999px;">0</span>
+    <!-- รายการเมนูตั้งค่า -->
+    <div class="p-menu-list">
+      <div class="p-menu-card" onclick="openFriendsModal()">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-green">👥</span>
+          <div class="p-menu-text">
+            <div class="menu-title">เพื่อน &amp; QR ของฉัน</div>
+            <div class="menu-sub">เพิ่มเพื่อน สแกน QR และดูรายชื่อเพื่อนในพื้นที่</div>
           </div>
         </div>
-        <span style="font-size:12px; color:#16a34a; font-weight:600;">จัดการ ›</span>
+        <span class="menu-action-pill">จัดการ ›</span>
       </div>
-      <div onclick="openMerchantRequestModal()"
-        style="display:flex; justify-content:space-between; align-items:center; padding:14px; border-bottom:1px solid #f3f4f6; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <span style="font-size:18px;">🏪</span>
-          <div>
-            <div style="font-size:14px; font-weight:600; color:#15803d;">สมัครเป็นผู้ประกอบการ / ติดต่อทีมงาน</div>
-            <div style="font-size:11px; color:#9ca3af;">ขอเปิดสิทธิ์ร้านค้า สร้างแคมเปญ และแจ้ง User ID ยืนยันตัวตน
-            </div>
+
+      <div class="p-menu-card" data-menu-action="merchant-request" onclick="openMerchantRequestModal()">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-amber">🏪</span>
+          <div class="p-menu-text">
+            <div class="menu-title">สมัครเป็นผู้ประกอบการ / ติดต่อทีมงาน</div>
+            <div class="menu-sub">ขอเปิดสิทธิ์ร้านค้า สร้างแคมเปญ และแจ้ง User ID ยืนยันตัวตน</div>
           </div>
         </div>
-        <span style="font-size:12px; color:#16a34a; font-weight:600;">สมัคร ›</span>
+        <span class="menu-action-pill">สมัคร ›</span>
       </div>
-      <a href="./install.html"
-        style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:13px 14px; background:#ffffff; border:1px solid #e5e7eb; border-radius:14px; text-decoration:none; color:#111827; margin-top:10px; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-          <span
-            style="width:36px; height:36px; border-radius:11px; background:#ecfdf5; border:1px solid #a7f3d0; display:inline-flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
-            📲
-          </span>
-          <div style="min-width:0;">
-            <div style="font-size:13.5px; font-weight:800; color:#0f172a;">เกี่ยวกับแอป &amp; วิธีติดตั้งลงเครื่อง</div>
-            <div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-              ดูรายละเอียดฟีเจอร์ KaoKhet และติดตั้งโหมดเต็มจอแบบไม่มีแถบบาร์
-            </div>
+
+      <a href="./install.html" class="p-menu-card">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-sky">📲</span>
+          <div class="p-menu-text">
+            <div class="menu-title">เกี่ยวกับแอป &amp; วิธีติดตั้งลงเครื่อง</div>
+            <div class="menu-sub">ดูรายละเอียดฟีเจอร์ KaoKhet และติดตั้งโหมดเต็มจอ</div>
           </div>
         </div>
-        <span style="font-size:16px; font-weight:700; color:#168039; flex-shrink:0;">›</span>
+        <span class="menu-action-pill muted">เปิด ›</span>
       </a>
-      <div onclick="openPrivacyZoneModal()"
-        style="display:flex; justify-content:space-between; align-items:center; padding:14px; border-bottom:1px solid #f3f4f6; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <span style="font-size:18px;">🛡️</span>
-          <div>
-            <div style="font-size:14px; font-weight:600; color:#374151;">ตั้งค่า Privacy Zone (พื้นที่ส่วนตัว)</div>
-            <div style="font-size:11px; color:#9ca3af;">ซ่อนพิกัดบริเวณบ้านเพื่อความปลอดภัย</div>
+
+      <div class="p-menu-card" onclick="openPrivacyZoneModal()">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-purple">🛡️</span>
+          <div class="p-menu-text">
+            <div class="menu-title">ตั้งค่า Privacy Zone (พื้นที่ส่วนตัว)</div>
+            <div class="menu-sub">ซ่อนพิกัดบริเวณบ้านเพื่อความปลอดภัย</div>
           </div>
         </div>
-        <span style="font-size:12px; color:#9ca3af;">ตั้งค่า ›</span>
+        <span class="menu-action-pill muted">ตั้งค่า ›</span>
       </div>
-      <div onclick="openMusicWidget()"
-        style="display:flex; justify-content:space-between; align-items:center; padding:14px; border-bottom:1px solid #f3f4f6; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:12px;"><span style="font-size:18px;">🎵</span><span
-            style="font-size:14px; font-weight:600; color:#374151;">เปิดเครื่องเล่นเพลง KaoKhet</span></div>
-        <span style="font-size:12px; color:#9ca3af;">เปิด ›</span>
+
+      <div class="p-menu-card"
+        onclick="if (typeof openMusicWidget === 'function') openMusicWidget(); else openMusicModal();">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-pink">🎵</span>
+          <div class="p-menu-text">
+            <div class="menu-title">เปิดเครื่องเล่นเพลง KaoKhet</div>
+            <div class="menu-sub">ฟังเพลงระหว่างเดินหรือวิ่งสะสมระยะทาง</div>
+          </div>
+        </div>
+        <span class="menu-action-pill muted">เปิด ›</span>
       </div>
-      <div onclick="switchScreen('screen-leaderboard')"
-        style="display:flex; justify-content:space-between; align-items:center; padding:14px; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:12px;"><span style="font-size:18px;">🗺️</span><span
-            style="font-size:14px; font-weight:600; color:#374151;">สงครามแคลน &amp; อันดับผู้เล่น</span></div>
-        <span style="font-size:12px; color:#9ca3af;">ดู ›</span>
+
+      <div class="p-menu-card" onclick="switchScreen('screen-leaderboard')">
+        <div class="p-menu-left">
+          <span class="p-menu-icon p-icon-red">⚔️</span>
+          <div class="p-menu-text">
+            <div class="menu-title">สงครามแคลน &amp; อันดับผู้เล่น</div>
+            <div class="menu-sub">เช็กอันดับคะแนนสงครามและสังกัดแคลนของคุณ</div>
+          </div>
+        </div>
+        <span class="menu-action-pill muted">ดู ›</span>
       </div>
     </div>
 
-    <button type="button" onclick="handleLogout()"
-      style="width:100%; padding:12px; background:#ef4444; color:white; border:none; border-radius:12px; font-weight:700; cursor:pointer;">ออกจากระบบ</button>
+    <div id="profileDeviceSettings" style="margin-top:14px;"></div>
+
+    <button type="button" class="p-logout-btn" onclick="handleLogout()">ออกจากระบบ</button>
   </div>
 
   <!-- 📱 แถบเมนูด้านล่างแบบโมเดิร์นพร้อมแอนิเมชัน -->
@@ -787,13 +791,33 @@
           </div>
         </div>
 
+        <!-- ความเร็วเฉลี่ย -->
+        <div
+          style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px; display:flex; align-items:center; gap:10px;">
+          <div style="font-size:22px;">🚀</div>
+          <div>
+            <div style="font-size:10px; font-weight:700; color:#64748b;">ความเร็วเฉลี่ย</div>
+            <div id="summary-speed" style="font-size:15px; font-weight:900; color:#0f172a;">— กม./ชม.</div>
+          </div>
+        </div>
+
+        <!-- ความสูงสะสม -->
+        <div
+          style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px; display:flex; align-items:center; gap:10px;">
+          <div style="font-size:22px;">⛰️</div>
+          <div>
+            <div style="font-size:10px; font-weight:700; color:#64748b;">ความสูงสะสม</div>
+            <div id="summary-elevation" style="font-size:15px; font-weight:900; color:#0f172a;">0 ม.</div>
+          </div>
+        </div>
+
         <!-- ชีพจร (กินเต็ม 2 คอลัมน์ด้านล่างสุด) -->
         <div
           style="grid-column:span 2; background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px; display:flex; align-items:center; gap:10px;">
           <div style="font-size:22px;">❤️</div>
           <div>
             <div style="font-size:10px; font-weight:700; color:#64748b;">ชีพจรเฉลี่ย (Heart Rate)</div>
-            <div id="summary-heart" style="font-size:15px; font-weight:900; color:#dc2626;">125 bpm</div>
+            <div id="summary-heart" style="font-size:15px; font-weight:900; color:#dc2626;">— bpm</div>
           </div>
         </div>
 
@@ -1102,6 +1126,11 @@
 
           <div class="kk-studio-chip-divider"></div>
 
+          <div class="kk-studio-toggle-chip kk-studio-stat-chip active" data-stat="distance"
+            onclick="toggleStudioStatChip(this)">
+            <span>ระยะทาง</span>
+            <div class="kk-check-box">✓</div>
+          </div>
           <div class="kk-studio-toggle-chip kk-studio-stat-chip active" data-stat="time"
             onclick="toggleStudioStatChip(this)">
             <span>เวลาที่ใช้</span>
@@ -1117,7 +1146,7 @@
             <span>ก้าวเดิน</span>
             <div class="kk-check-box">✓</div>
           </div>
-          <div class="kk-studio-toggle-chip kk-studio-stat-chip active" data-stat="calories"
+          <div class="kk-studio-toggle-chip kk-studio-stat-chip" data-stat="calories"
             onclick="toggleStudioStatChip(this)">
             <span>แคลอรี</span>
             <div class="kk-check-box">✓</div>
@@ -1129,6 +1158,20 @@
           </div>
           <div class="kk-studio-toggle-chip kk-studio-stat-chip" data-stat="heart" onclick="toggleStudioStatChip(this)">
             <span>ชีพจร</span>
+            <div class="kk-check-box">✓</div>
+          </div>
+          <div class="kk-studio-toggle-chip kk-studio-stat-chip" data-stat="speed" onclick="toggleStudioStatChip(this)">
+            <span>ความเร็วเฉลี่ย</span>
+            <div class="kk-check-box">✓</div>
+          </div>
+          <div class="kk-studio-toggle-chip kk-studio-stat-chip" data-stat="elevation"
+            onclick="toggleStudioStatChip(this)">
+            <span>ความสูงสะสม</span>
+            <div class="kk-check-box">✓</div>
+          </div>
+          <div class="kk-studio-toggle-chip kk-studio-stat-chip" data-stat="points"
+            onclick="toggleStudioStatChip(this)">
+            <span>คะแนนสะสม</span>
             <div class="kk-check-box">✓</div>
           </div>
         </div>
@@ -1709,8 +1752,95 @@
   <script src="notificationModule.js"></script>
   <script src="photoModule.js"></script>
   <script src="profileModule.js"></script>
+  <script src="userFrameModule.js"></script>
   <script src="storeMinimapModule.js"></script>
   <script src="soundModule.js"></script>
+
+  <script type="module">
+    import { SensorManager, SENSOR_MODES } from './sensor-manager.js';
+    import { DeviceStatusBar } from './device-status-bar.js';
+    import { DeviceSettingsPanel } from './device-settings-panel.js';
+
+    function getSupabaseClient() {
+      if (typeof window.supabaseClient !== 'undefined' && window.supabaseClient) return window.supabaseClient;
+      if (typeof supabaseClient !== 'undefined' && supabaseClient) return supabaseClient;
+      return null;
+    }
+
+    function getCurrentUserId() {
+      if (typeof window.currentUser !== 'undefined' && window.currentUser?.id) return window.currentUser.id;
+      if (typeof currentUser !== 'undefined' && currentUser?.id) return currentUser.id;
+      if (window.kaokhetProfileState?.userId) return window.kaokhetProfileState.userId;
+      return null;
+    }
+
+    const sensorManager = new SensorManager(getSupabaseClient(), (type, msg) => {
+      if (window.kaokhetDeviceStatusBar && typeof window.kaokhetDeviceStatusBar.notify === 'function') {
+        window.kaokhetDeviceStatusBar.notify(type, msg);
+      }
+      if (typeof showToast === 'function') {
+        showToast(msg);
+      } else {
+        console.log(`[Sensor ${type}]:`, msg);
+      }
+    });
+
+    window.kaokhetSensorManager = sensorManager;
+    window.SENSOR_MODES = SENSOR_MODES;
+
+    async function syncSensorUserContext() {
+      const client = getSupabaseClient();
+      if (client && !sensorManager.supabase) {
+        sensorManager.supabase = client;
+      }
+
+      const uid = getCurrentUserId();
+      if (window.kaokhetDeviceSettingsPanel && typeof window.kaokhetDeviceSettingsPanel.setUserId === 'function') {
+        if (window.kaokhetDeviceSettingsPanel.userId !== uid) {
+          await window.kaokhetDeviceSettingsPanel.setUserId(uid);
+        }
+      }
+    }
+
+    window.syncSensorUserContext = syncSensorUserContext;
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const client = getSupabaseClient();
+      if (client && !sensorManager.supabase) {
+        sensorManager.supabase = client;
+      }
+
+      const statusBarEl = document.getElementById('topDeviceStatusBar');
+      const settingsEl = document.getElementById('profileDeviceSettings');
+
+      if (statusBarEl) {
+        window.kaokhetDeviceStatusBar = new DeviceStatusBar(statusBarEl, sensorManager, {
+          onOpenSettings: () => {
+            if (typeof switchScreen === 'function') {
+              switchScreen('screen-profile');
+            }
+            settingsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          },
+        });
+      }
+
+      if (settingsEl) {
+        window.kaokhetDeviceSettingsPanel = new DeviceSettingsPanel(settingsEl, sensorManager, {
+          userId: getCurrentUserId(),
+        });
+      }
+
+      setTimeout(syncSensorUserContext, 200);
+      setTimeout(syncSensorUserContext, 1000);
+    });
+
+    document.addEventListener('click', (e) => {
+      const navTarget = e.target.closest('[onclick*="screen-profile"], [data-screen="screen-profile"]');
+      if (navTarget) {
+        setTimeout(syncSensorUserContext, 80);
+      }
+    });
+  </script>
 
 </body>
 

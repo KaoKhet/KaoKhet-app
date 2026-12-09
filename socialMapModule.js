@@ -76,6 +76,46 @@ function positionAvatarInfoCardNearLatLng(card, latLng) {
     card.style.transform = 'translateX(-50%)';
 }
 
+function resolvePopupClanFrameSrc(explicitFrameSrc = '') {
+    if (explicitFrameSrc) return explicitFrameSrc;
+
+    // 1. ลำดับแรก: กรอบโปรไฟล์ส่วนตัว (ถ้ากำลังสวมใส่อยู่)
+    if (typeof resolveActiveProfileFrameAsset === 'function') {
+        const activeProfileFrame = resolveActiveProfileFrameAsset();
+        if (activeProfileFrame && typeof activeProfileFrame === 'object' && activeProfileFrame.src) {
+            return activeProfileFrame.src;
+        }
+        if (typeof activeProfileFrame === 'string' && activeProfileFrame) {
+            return activeProfileFrame;
+        }
+    }
+
+    if (typeof resolveActivePersonalFrameAsset === 'function') {
+        const personalSrc = resolveActivePersonalFrameAsset();
+        if (personalSrc) return personalSrc;
+    }
+
+    // 2. ลำดับถัดมา: กรอบประจำแคลน
+    if (typeof resolveActiveClanFrameAsset === 'function') {
+        return resolveActiveClanFrameAsset() || '';
+    }
+
+    if (typeof getActiveEquippedClanFrameTier === 'function' && typeof getClanFramePathByTier === 'function') {
+        const tier = getActiveEquippedClanFrameTier();
+        return tier ? (getClanFramePathByTier(tier) || '') : '';
+    }
+
+    const mem = (typeof userClanMembership !== 'undefined' && userClanMembership)
+        ? userClanMembership
+        : (typeof window !== 'undefined' ? window.userClanMembership : null);
+    const tier = Number(mem?.equipped_clan_frame_tier) || 0;
+    if (mem?.clan && tier >= 1 && tier <= 4) {
+        return `assets-frames-clan/clan-${tier}.png`;
+    }
+
+    return '';
+}
+
 function showAvatarInfoCard({
     title,
     subtitle,
@@ -84,11 +124,13 @@ function showAvatarInfoCard({
     borderColor = '#22c55e',
     latLng = null,
     avatarUrl = '',
-    clanLabel = ''
+    clanLabel = '',
+    frameSrc = ''
 }) {
     const card = ensureAvatarInfoCard();
     card.style.borderColor = borderColor;
 
+    const resolvedFrameSrc = resolvePopupClanFrameSrc(frameSrc);
     const safeTitle = escapeSocialHtml(title || 'นักสำรวจ');
     const fallbackInitial = safeTitle.trim().charAt(0).toUpperCase() || '🧭';
     const avatarThumbHtml = avatarUrl
@@ -100,11 +142,25 @@ function showAvatarInfoCard({
         ? `<span style="display:inline-block;margin-top:4px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid ${borderColor};">🛡️ แคลน: ${escapeSocialHtml(clanLabel)}</span>`
         : '';
 
+    const frameOverlayHtml = resolvedFrameSrc
+        ? (typeof buildFrameMediaHtml === 'function'
+            ? buildFrameMediaHtml(resolvedFrameSrc, {
+                alt: 'กรอบโปรไฟล์',
+                styleExtra: 'width:136%; height:136%; z-index:2;'
+            })
+            : (/\.webm(\?.*)?$/i.test(resolvedFrameSrc)
+                ? `<video src="${escapeSocialHtml(resolvedFrameSrc)}" autoplay loop muted playsinline style="position:absolute;left:50%;top:50%;width:136%;height:136%;transform:translate(-50%,-50%);object-fit:contain;pointer-events:none;z-index:2;"></video>`
+                : `<img src="${escapeSocialHtml(resolvedFrameSrc)}" alt="กรอบโปรไฟล์" style="position:absolute;left:50%;top:50%;width:136%;height:136%;transform:translate(-50%,-50%);object-fit:contain;pointer-events:none;z-index:2;" />`))
+        : '';
+
     card.innerHTML = `
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-      <div style="display:flex;align-items:flex-start;gap:9px;min-width:0;">
-        <div style="width:36px;height:36px;flex-shrink:0;border-radius:50%;background:#1e293b;border:2px solid ${borderColor};overflow:hidden;display:flex;align-items:center;justify-content:center;">
-          ${avatarThumbHtml}
+      <div style="display:flex;align-items:flex-start;gap:11px;min-width:0;">
+        <div style="position:relative;width:42px;height:42px;flex-shrink:0;display:flex;align-items:center;justify-content:center;margin-top:2px;">
+          <div style="width:36px;height:36px;border-radius:50%;background:#1e293b;border:2px solid ${borderColor};overflow:hidden;display:flex;align-items:center;justify-content:center;position:relative;z-index:1;">
+            ${avatarThumbHtml}
+          </div>
+          ${frameOverlayHtml}
         </div>
         <div style="min-width:0;">
           <div style="font-size:10px;font-weight:700;color:#38bdf8;">🧭 ข้อมูลจากอวาตาร์บนแผนที่</div>
@@ -448,7 +504,8 @@ async function refreshSocialAvatarsOnMap(force = false) {
                         borderColor,
                         latLng: [info.lat, info.lng],
                         avatarUrl: prof.avatar_url || '',
-                        clanLabel: peerClanLabel
+                        clanLabel: peerClanLabel,
+                        frameSrc: '' // ไม่ดึงกรอบของผู้เล่นปัจจุบันมาแสดงบนการ์ดของผู้เล่นอื่น
                     });
                 });
 
