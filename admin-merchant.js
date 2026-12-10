@@ -156,48 +156,90 @@ function switchMainSection(sectionName) {
  * ========================================================= */
 async function setProfileRole(userId, nextRole) {
     if (!ensureAdminOrBlock()) {
-        return { ok: false, reason: 'forbidden', message: 'ไม่มีสิทธิ์แอดมิน' };
-    }
-
-    if (!adminSupabase || !userId) {
-        return { ok: true, skipped: true };
-    }
-
-    const { data: existingProf, error: readErr } = await adminSupabase
-        .from('profiles')
-        .select('id, role')
-        .eq('id', userId)
-        .maybeSingle();
-
-    if (readErr) {
-        return { ok: false, reason: 'error', message: readErr.message };
-    }
-
-    const currentRole = String(existingProf?.role || '').trim().toLowerCase();
-    // คงสิทธิ์ admin / super_admin ไว้ ไม่ให้การจัดการผู้ประกอบการเขียนทับสิทธิ์แอดมิน
-    if (['admin', 'super_admin'].includes(currentRole) && nextRole !== 'admin') {
-        return { ok: true, preservedAdmin: true, data: [existingProf] };
-    }
-
-    const { data: updatedProf, error: profErr } = await adminSupabase
-        .from('profiles')
-        .update({ role: nextRole })
-        .eq('id', userId)
-        .select('id, role');
-
-    if (profErr) {
-        return { ok: false, reason: 'error', message: profErr.message };
-    }
-
-    if (!updatedProf || updatedProf.length === 0) {
         return {
             ok: false,
-            reason: 'empty',
-            message: 'ไม่ได้อัปเดต role ใน profiles (0 แถว) ให้ตรวจ RLS ของตาราง profiles หรือ user_id'
+            reason: 'forbidden',
+            message: 'ไม่มีสิทธิ์แอดมิน'
         };
     }
 
-    return { ok: true, data: updatedProf };
+    const cleanUserId = String(userId || '').trim();
+    const cleanNextRole = String(nextRole || '').trim();
+
+    if (!adminSupabase || !cleanUserId) {
+        return {
+            ok: true,
+            skipped: true,
+            reason: 'missing_client_or_user_id'
+        };
+    }
+
+    if (!cleanNextRole) {
+        return {
+            ok: false,
+            reason: 'invalid_role',
+            message: 'ไม่ได้ระบุค่า role เป้าหมาย'
+        };
+    }
+
+    let currentRole = '';
+    let existingProfile = null;
+
+    const { data: readRow, error: readErr } = await adminSupabase
+        .from('profiles')
+        .select('id, role')
+        .eq('id', cleanUserId)
+        .maybeSingle();
+
+    if (!readErr && readRow) {
+        existingProfile = readRow;
+        currentRole = String(readRow.role || '').trim().toLowerCase();
+    }
+
+    // คงสิทธิ์ admin / super_admin ไว้ ไม่ให้ถูกเขียนทับโดยการจัดการสิทธิ์ทั่วไป
+    const nextRoleLower = cleanNextRole.toLowerCase();
+    if (['admin', 'super_admin'].includes(currentRole) && nextRoleLower !== 'admin') {
+        return {
+            ok: true,
+            preservedAdmin: true,
+            reason: 'preserved_admin_role',
+            data: existingProfile ? [existingProfile] : []
+        };
+    }
+
+    // ข้ามการเขียนซ้ำหาก role ตรงกับค่าเดิมอยู่แล้ว
+    if (currentRole === nextRoleLower && existingProfile) {
+        return {
+            ok: true,
+            unchanged: true,
+            reason: 'role_already_matched',
+            data: [existingProfile]
+        };
+    }
+
+    const { data: updatedRows, error: updateErr } = await adminSupabase
+        .from('profiles')
+        .update({ role: cleanNextRole })
+        .eq('id', cleanUserId)
+        .select('id, role');
+
+    if (updateErr) {
+        return {
+            ok: false,
+            reason: 'update_error',
+            message: updateErr.message
+        };
+    }
+
+    const rows = Array.isArray(updatedRows) ? updatedRows : [];
+    const returningHiddenByRls = rows.length === 0;
+
+    return {
+        ok: true,
+        updated: !returningHiddenByRls,
+        returningHiddenByRls,
+        data: rows
+    };
 }
 
 async function cleanupMerchantStoreRecords(userId) {
@@ -923,19 +965,24 @@ async function handleConfirmFulfillClaim(event) {
         }
 
         if (claim.user_id) {
-            const detailNote = proofText ? ` | รายละเอียด/รหัส: ${proofText}` : '';
-            const slipLink = proofImageUrl ? ` | ดูหลักฐานการโอน: ${proofImageUrl}` : '';
+            const detailParts = [];
+            if (proofText) detailParts.push(`รหัส/รายละเอียด: ${proofText}`);
+            if (proofImageUrl) detailParts.push(`หลักฐาน: ${proofImageUrl}`);
+            const extraText = detailParts.length > 0 ? ` (${detailParts.join(' | ')})` : '';
+
             const { error: notifErr } = await adminSupabase
                 .from('notifications')
                 .insert({
                     user_id: claim.user_id,
                     title: '🎁 ได้รับรางวัลออนไลน์แล้ว',
-                    message: `คำขอ ${claim.claim_code || ''} สำหรับ "${claim._campaignLabel}" ถูกจัดส่งเรียบร้อยแล้ว${detailNote}${slipLink}`,
-                    is_read: false
+                    message: `คำขอ ${claim.claim_code || '-'} สำหรับ "${claim._campaignLabel}" ถูกจัดส่งเรียบร้อยแล้ว${extraText}`,
+                    is_read: false,
+                    dedupe_key: `reward_claim_fulfilled_${claim.id}`
                 });
 
             if (notifErr) {
-                console.warn('Insert notifications warning:', notifErr.message);
+                console.error('Insert notifications error:', notifErr);
+                alert('ปิดรายการรางวัลแล้ว แต่ส่งการแจ้งเตือนไม่สำเร็จ: ' + notifErr.message);
             }
         }
 
