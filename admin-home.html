@@ -5,6 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KaoKhet Admin Portal — ศูนย์รวมระบบจัดการ</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         * {
             box-sizing: border-box;
@@ -45,8 +46,23 @@
             cursor: pointer;
         }
 
-        .nav-buttons {
+        .topbar-right {
             display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .admin-badge {
+            font-size: 12px;
+            color: #d1d5db;
+            background: rgba(255, 255, 255, 0.08);
+            padding: 6px 10px;
+            border-radius: 999px;
+        }
+
+        .nav-buttons {
+            display: none;
             flex-wrap: wrap;
             gap: 8px;
         }
@@ -75,8 +91,111 @@
             color: #ffffff;
         }
 
+        .btn-logout {
+            background: rgba(239, 68, 68, 0.18);
+            color: #fca5a5;
+            border: 1px solid rgba(248, 113, 113, 0.35);
+            padding: 7px 12px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .btn-logout:hover {
+            background: #dc2626;
+            color: #ffffff;
+        }
+
+        /* หน้าล็อกอิน & ตรวจสิทธิ์แอดมิน */
+        .auth-gate {
+            display: none;
+            flex: 1;
+            align-items: center;
+            justify-content: center;
+            padding: 32px 16px;
+        }
+
+        .auth-card {
+            background: #ffffff;
+            width: 100%;
+            max-width: 400px;
+            border-radius: 20px;
+            padding: 28px 24px;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+        }
+
+        .auth-card h1 {
+            margin: 0 0 6px;
+            font-size: 20px;
+            color: #111827;
+        }
+
+        .auth-card p {
+            margin: 0 0 18px;
+            font-size: 13px;
+            color: #6b7280;
+            line-height: 1.5;
+        }
+
+        .form-group {
+            margin-bottom: 14px;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            color: #374151;
+            margin-bottom: 6px;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 10px;
+            font-size: 13.5px;
+            font-family: inherit;
+            color: #111827;
+        }
+
+        .btn-login {
+            width: 100%;
+            background: #15803d;
+            color: #ffffff;
+            border: none;
+            padding: 11px 16px;
+            border-radius: 10px;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .btn-login:hover {
+            background: #166534;
+        }
+
+        .auth-error {
+            margin-top: 12px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #b91c1c;
+            min-height: 18px;
+        }
+
+        .auth-extra-actions {
+            margin-top: 12px;
+            display: flex;
+            justify-content: center;
+        }
+
         /* หน้าเลือกเมนูหลัก (Portal Home) */
         .portal-home {
+            display: none;
             max-width: 960px;
             width: 100%;
             margin: 48px auto;
@@ -220,18 +339,53 @@
         <div class="brand" onclick="openView('home')">
             <span>🛡️ KaoKhet Admin Portal</span>
         </div>
-        <nav class="nav-buttons">
-            <button id="nav-home" class="nav-btn active" type="button" onclick="openView('home')">
-                🏠 หน้าเลือกเมนู
+        <div class="topbar-right">
+            <span id="admin-gate-status" class="admin-badge">กำลังตรวจสอบสิทธิ์...</span>
+            <nav class="nav-buttons">
+                <button id="nav-home" class="nav-btn active" type="button" onclick="openView('home')">
+                    🏠 หน้าเลือกเมนู
+                </button>
+                <button id="nav-merchant" class="nav-btn" type="button" onclick="openView('merchant')">
+                    🏪 ผู้ประกอบการ & รางวัลออนไลน์
+                </button>
+                <button id="nav-appeal" class="nav-btn" type="button" onclick="openView('appeal')">
+                    ⚖️ ตรวจสอบคำอุทธรณ์ทริป
+                </button>
+            </nav>
+            <button id="btn-admin-logout" class="btn-logout" type="button" style="display: none;"
+                onclick="handleAdminPortalLogout()">
+                ออกจากระบบ
             </button>
-            <button id="nav-merchant" class="nav-btn" type="button" onclick="openView('merchant')">
-                🏪 ผู้ประกอบการ & รางวัลออนไลน์
-            </button>
-            <button id="nav-appeal" class="nav-btn" type="button" onclick="openView('appeal')">
-                ⚖️ ตรวจสอบคำอุทธรณ์ทริป
-            </button>
-        </nav>
+        </div>
     </header>
+
+    <!-- หน้าล็อกอินและตรวจสิทธิ์แอดมิน -->
+    <section id="admin-auth-gate" class="auth-gate">
+        <div class="auth-card">
+            <h1>🔐 เข้าสู่ระบบแอดมิน</h1>
+            <p>ลงชื่อเข้าใช้ด้วยบัญชีที่มีสิทธิ์แอดมินในระบบ (ตรวจสอบจากตาราง <code>profiles</code>)</p>
+            <form id="admin-login-form" onsubmit="handleAdminPortalLogin(event)">
+                <div class="form-group">
+                    <label for="admin-login-email">อีเมล (Gmail)</label>
+                    <input id="admin-login-email" type="email" required autocomplete="email"
+                        placeholder="admin@example.com" />
+                </div>
+                <div class="form-group">
+                    <label for="admin-login-password">รหัสผ่าน</label>
+                    <input id="admin-login-password" type="password" required autocomplete="current-password"
+                        placeholder="••••••••" />
+                </div>
+                <button class="btn-login" type="submit">เข้าสู่ระบบแอดมิน</button>
+            </form>
+            <div id="admin-login-error" class="auth-error"></div>
+            <div class="auth-extra-actions">
+                <button id="btn-gate-signout" class="btn-logout" type="button" style="display: none;"
+                    onclick="handleAdminPortalLogout()">
+                    สลับบัญชี / ออกจากระบบ
+                </button>
+            </div>
+        </div>
+    </section>
 
     <!-- หน้าแรกสำหรับเลือก 2 ระบบ -->
     <main id="view-home" class="portal-home">
@@ -281,12 +435,59 @@
     </section>
 
     <script>
+        const ADMIN_SUPABASE_URL = 'https://gnkfvgikmbbudvkblcnx.supabase.co';
+        const ADMIN_SUPABASE_ANON_KEY = 'sb_publishable_y7mJl9_LvLkKPOrInpoucg_BN7xR3UI';
+        const adminPortalClient = window.supabase
+            ? window.supabase.createClient(ADMIN_SUPABASE_URL, ADMIN_SUPABASE_ANON_KEY)
+            : null;
+
         const ROUTES = {
             merchant: 'admin-merchant.html',
             appeal: 'journeyAppea.html',
         };
 
+        let isVerifiedAdmin = false;
+
+        async function verifyAdminProfileAccess() {
+            if (!adminPortalClient) {
+                return { ok: false, reason: 'no_client', message: 'ไม่พบการเชื่อมต่อ Supabase' };
+            }
+
+            const { data: { session }, error: sessionErr } = await adminPortalClient.auth.getSession();
+            if (sessionErr || !session?.user) {
+                return { ok: false, reason: 'unauthenticated', message: 'กรุณาล็อกอินด้วยบัญชีแอดมิน' };
+            }
+
+            const user = session.user;
+            const { data: profile, error: profileErr } = await adminPortalClient
+                .from('profiles')
+                .select('id, email, role, is_admin')
+                .eq('id', user.id)
+                .maybeSingle();
+
+            const isAdmin =
+                !profileErr &&
+                profile &&
+                (profile.is_admin === true || String(profile.role || '').trim().toLowerCase() === 'admin');
+
+            if (!isAdmin) {
+                return {
+                    ok: false,
+                    reason: 'forbidden',
+                    user,
+                    message: `บัญชี ${user.email || user.id} ไม่มีสิทธิ์เข้าใช้งานส่วนแอดมิน`
+                };
+            }
+
+            return { ok: true, user, profile };
+        }
+
         function openView(target) {
+            if (!isVerifiedAdmin) {
+                initAdminPortalGate();
+                return;
+            }
+
             const homeEl = document.getElementById('view-home');
             const workspaceEl = document.getElementById('workspace');
             const frameEl = document.getElementById('page-frame');
@@ -314,12 +515,87 @@
             history.replaceState(null, '', `#${target}`);
         }
 
-        // รองรับการเปิดตรงผ่าน URL hash เช่น admin-home.html#merchant หรือ #appeal
-        window.addEventListener('DOMContentLoaded', () => {
-            const hash = window.location.hash.replace('#', '');
-            if (ROUTES[hash]) {
-                openView(hash);
+        async function handleAdminPortalLogin(event) {
+            event.preventDefault();
+            if (!adminPortalClient) return;
+
+            const email = document.getElementById('admin-login-email')?.value.trim() || '';
+            const password = document.getElementById('admin-login-password')?.value || '';
+            const errEl = document.getElementById('admin-login-error');
+
+            if (errEl) errEl.textContent = '';
+
+            const { error } = await adminPortalClient.auth.signInWithPassword({ email, password });
+            if (error) {
+                if (errEl) errEl.textContent = 'เข้าสู่ระบบไม่สำเร็จ: ' + error.message;
+                return;
             }
+
+            await initAdminPortalGate();
+        }
+
+        async function handleAdminPortalLogout() {
+            isVerifiedAdmin = false;
+            const frameEl = document.getElementById('page-frame');
+            if (frameEl) frameEl.removeAttribute('src');
+
+            if (adminPortalClient?.auth) {
+                await adminPortalClient.auth.signOut();
+            }
+            await initAdminPortalGate();
+        }
+
+        async function initAdminPortalGate() {
+            const gateEl = document.getElementById('admin-auth-gate');
+            const homeEl = document.getElementById('view-home');
+            const workspaceEl = document.getElementById('workspace');
+            const navEl = document.querySelector('.nav-buttons');
+            const statusEl = document.getElementById('admin-gate-status');
+            const errEl = document.getElementById('admin-login-error');
+            const logoutBtn = document.getElementById('btn-admin-logout');
+            const gateSignoutBtn = document.getElementById('btn-gate-signout');
+
+            const check = await verifyAdminProfileAccess();
+
+            if (check.ok) {
+                isVerifiedAdmin = true;
+                if (gateEl) gateEl.style.display = 'none';
+                if (navEl) navEl.style.display = 'flex';
+                if (logoutBtn) logoutBtn.style.display = 'inline-block';
+                if (gateSignoutBtn) gateSignoutBtn.style.display = 'none';
+                if (statusEl) {
+                    statusEl.textContent = `แอดมิน: ${check.profile?.email || check.user?.email || ''}`;
+                }
+
+                const hash = window.location.hash.replace('#', '');
+                if (ROUTES[hash]) {
+                    openView(hash);
+                } else {
+                    openView('home');
+                }
+                return;
+            }
+
+            isVerifiedAdmin = false;
+            if (homeEl) homeEl.style.display = 'none';
+            if (workspaceEl) workspaceEl.classList.remove('active');
+            if (navEl) navEl.style.display = 'none';
+            if (logoutBtn) logoutBtn.style.display = 'none';
+            if (gateEl) gateEl.style.display = 'flex';
+
+            if (check.reason === 'forbidden') {
+                if (statusEl) statusEl.textContent = 'ไม่มีสิทธิ์แอดมิน';
+                if (errEl) errEl.textContent = check.message;
+                if (gateSignoutBtn) gateSignoutBtn.style.display = 'inline-block';
+            } else {
+                if (statusEl) statusEl.textContent = 'ยังไม่ได้เข้าสู่ระบบ';
+                if (errEl) errEl.textContent = '';
+                if (gateSignoutBtn) gateSignoutBtn.style.display = 'none';
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initAdminPortalGate();
         });
     </script>
 </body>
