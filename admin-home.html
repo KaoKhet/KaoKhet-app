@@ -461,14 +461,14 @@
             const user = session.user;
             const { data: profile, error: profileErr } = await adminPortalClient
                 .from('profiles')
-                .select('id, email, role, is_admin')
+                .select('id, email, role')
                 .eq('id', user.id)
                 .maybeSingle();
 
             const isAdmin =
                 !profileErr &&
                 profile &&
-                (profile.is_admin === true || String(profile.role || '').trim().toLowerCase() === 'admin');
+                String(profile.role || '').trim().toLowerCase() === 'admin';
 
             if (!isAdmin) {
                 return {
