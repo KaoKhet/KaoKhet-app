@@ -135,6 +135,73 @@ function closeTopLayer(modalId) {
 // 🔐 ระบบล็อกอิน & โปรไฟล์ผู้ใช้จริง (Supabase Auth)
 // ==========================================
 
+const POST_LOGIN_RELOAD_GUARD_KEY = 'kaokhet_post_login_reloaded_user';
+
+function showPostLoginReloadOverlay(statusText = 'กำลังรีเฟรชข้อมูลบัญชีใหม่...') {
+  let overlay = document.getElementById('post-login-refresh-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'post-login-refresh-overlay';
+    overlay.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'z-index:100000',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'justify-content:center',
+      'gap:12px',
+      'background:rgba(15,23,42,0.72)',
+      'backdrop-filter:blur(4px)',
+      'color:#ffffff',
+      'padding:20px',
+      'text-align:center'
+    ].join(';');
+
+    if (!document.getElementById('post-login-spin-style')) {
+      const style = document.createElement('style');
+      style.id = 'post-login-spin-style';
+      style.textContent = `
+        @keyframes kaokhetSpin {
+          to { transform: rotate(360deg); }
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    overlay.innerHTML = `
+      <div style="width:42px;height:42px;border-radius:50%;border:3.5px solid rgba(255,255,255,0.22);border-top-color:#22c55e;animation:kaokhetSpin 0.85s linear infinite;"></div>
+      <div id="post-login-refresh-text" style="font-size:14px;font-weight:700;letter-spacing:0.2px;"></div>
+      <div style="font-size:11.5px;color:rgba(255,255,255,0.75);">กรุณารอสักครู่ ระบบกำลังเตรียมข้อมูลล่าสุด</div>
+    `;
+    document.body.appendChild(overlay);
+  }
+
+  const textEl = document.getElementById('post-login-refresh-text');
+  if (textEl) textEl.textContent = statusText;
+  overlay.style.display = 'flex';
+}
+
+function triggerPostLoginAutoRefresh(userId = null) {
+  if (typeof window === 'undefined') return false;
+
+  const uidKey = userId ? String(userId) : '__active_session__';
+  try {
+    const alreadyReloadedFor = sessionStorage.getItem(POST_LOGIN_RELOAD_GUARD_KEY);
+    if (alreadyReloadedFor === uidKey) {
+      sessionStorage.removeItem(POST_LOGIN_RELOAD_GUARD_KEY);
+      return false;
+    }
+    sessionStorage.setItem(POST_LOGIN_RELOAD_GUARD_KEY, uidKey);
+  } catch (_) { }
+
+  showPostLoginReloadOverlay('กำลังเข้าสู่ระบบและรีเฟรชข้อมูล...');
+  setTimeout(() => {
+    window.location.reload();
+  }, 160);
+  return true;
+}
+
 function showAuthScreen() {
   const authScreen = document.getElementById('screen-auth');
   const mapScreen = document.getElementById('screen-map');
@@ -167,6 +234,7 @@ async function handleAuthLogin(e) {
 
     if (!signInError && signInData?.user) {
       await initUserProfile(signInData.user, rawDisplayName);
+      if (triggerPostLoginAutoRefresh(signInData.user.id)) return;
       loginSuccess(signInData.user.email);
       return;
     }
@@ -186,6 +254,7 @@ async function handleAuthLogin(e) {
 
     if (signUpData?.user && signUpData?.session) {
       await initUserProfile(signUpData.user, rawDisplayName);
+      if (triggerPostLoginAutoRefresh(signUpData.user.id)) return;
       loginSuccess(signUpData.user.email);
     } else if (signUpData?.user) {
       showToast('📩 สมัครสมาชิกแล้ว กรุณายืนยันอีเมลก่อนเข้าสู่ระบบครับ');
@@ -261,6 +330,8 @@ async function restoreSessionOnLoad() {
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
     if (session?.user) {
+      if (triggerPostLoginAutoRefresh(session.user.id)) return;
+
       const authScreen = document.getElementById('screen-auth');
       if (authScreen) {
         authScreen.style.display = 'none';

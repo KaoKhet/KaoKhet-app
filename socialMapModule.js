@@ -129,7 +129,8 @@ function showAvatarInfoCard({
     latLng = null,
     avatarUrl = '',
     clanLabel = '',
-    frameSrc = ''
+    frameSrc = '',
+    targetUserId = ''
 }) {
     const card = ensureAvatarInfoCard();
     card.style.borderColor = borderColor;
@@ -157,6 +158,16 @@ function showAvatarInfoCard({
                 : `<img src="${escapeSocialHtml(resolvedFrameSrc)}" alt="กรอบโปรไฟล์" style="position:absolute;left:50%;top:50%;width:136%;height:136%;transform:translate(-50%,-50%);object-fit:contain;pointer-events:none;z-index:2;" />`))
         : '';
 
+    const safeTargetUserId = escapeSocialHtml(targetUserId || '');
+    const viewProfileBtnHtml = safeTargetUserId
+        ? `<div style="margin-top:9px;display:flex;justify-content:flex-end;">
+             <button type="button" onclick="hideAvatarInfoCard(); if (typeof openDynamicUserProfileModal === 'function') openDynamicUserProfileModal('${safeTargetUserId}');"
+               style="background:#16a34a;color:#ffffff;border:none;border-radius:8px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer;">
+               ดูโปรไฟล์เต็ม ›
+             </button>
+           </div>`
+        : '';
+
     card.innerHTML = `
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
       <div style="display:flex;align-items:flex-start;gap:11px;min-width:0;">
@@ -180,6 +191,7 @@ function showAvatarInfoCard({
     </div>
     ${detail ? `<div style="margin-top:7px;font-size:12px;color:#e2e8f0;">${escapeSocialHtml(detail)}</div>` : ''}
     ${meta ? `<div style="margin-top:4px;font-size:11px;color:#94a3b8;">${escapeSocialHtml(meta)}</div>` : ''}
+    ${viewProfileBtnHtml}
   `;
     card.style.display = 'block';
     positionAvatarInfoCardNearLatLng(card, latLng);
@@ -298,8 +310,6 @@ function resolveClanBadgeText(rawClan, clansList = []) {
         return matched.tag ? `${matched.name} (${matched.tag})` : matched.name;
     }
 
-    // ถ้าค่าเป็นชื่อสี (เช่น green/blue/red/gold) แต่ยังไม่ตรงกับ name/tag ในตาราง clans
-    // ให้ดึงชื่อแคลนแรกจากตาราง clans มาใช้ชั่วคราวแทนการโชว์ชื่อสี
     const isColorWord = ['green', 'blue', 'red', 'gold', 'yellow'].includes(lower);
     if (isColorWord && Array.isArray(clansList) && clansList.length > 0) {
         const fallbackClan = clansList[0];
@@ -368,6 +378,7 @@ async function refreshSocialAvatarsOnMap(force = false) {
             let friendIds = [];
             let clanIds = [];
             let recentJourneys = null;
+            let profileMap = {};
 
             if (client && myId) {
                 friendIds = typeof resolveFriendUserIds === 'function' ? await resolveFriendUserIds(client, myId) : [];
@@ -385,7 +396,7 @@ async function refreshSocialAvatarsOnMap(force = false) {
                             .limit(200)
                     ]);
 
-                    var profileMap = profilesRes || {};
+                    profileMap = profilesRes || {};
                     if (!journeysRes.error && Array.isArray(journeysRes.data)) {
                         recentJourneys = journeysRes.data;
                     }
@@ -580,7 +591,8 @@ async function refreshSocialAvatarsOnMap(force = false) {
                             latLng: [info.lat, info.lng],
                             avatarUrl: prof.avatar_url || '',
                             clanLabel: peerClanLabel,
-                            frameSrc: ''
+                            frameSrc: '',
+                            targetUserId: peerId
                         });
                     });
                 }

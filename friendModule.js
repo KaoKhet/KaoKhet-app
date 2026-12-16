@@ -1,5 +1,5 @@
 // ==========================================
-// 👥 friendModule.js — ระบบเพื่อน (เฟส 1: ค้นหา ID/รหัสเพื่อน, QR Code, คำขอเพื่อน) + โอนคูปองหน้าร้านให้เพื่อน
+// 👥 friendModule.js — ระบบเพื่อน (เฟส 1: ค้นหา ID/รหัสเพื่อน, QR Code, คำขอเพื่อน) + โอนคูปองหน้าร้านให้เพื่อน + ลบเพื่อน + โปรไฟล์ไดนามิก
 // ==========================================
 
 let cachedAcceptedFriends = [];
@@ -8,9 +8,14 @@ let currentFriendTab = 'friends'; // 'friends' | 'requests' | 'add'
 let activeTransferCoupon = null;
 let friendQrScannerStream = null;
 let friendQrScanTimer = null;
+let pendingRemoveFriendTarget = null;
+let wasFriendsHubHiddenForProfile = false;
+let isProfileModalCloseHooked = false;
 
 function getFriendClient() {
-    return (typeof supabaseClient !== 'undefined' && supabaseClient) ? supabaseClient : null;
+    if (typeof supabaseClient !== 'undefined' && supabaseClient) return supabaseClient;
+    if (typeof window !== 'undefined' && window.supabaseClient) return window.supabaseClient;
+    return null;
 }
 
 function escapeFriendHtml(str) {
@@ -25,10 +30,12 @@ function escapeFriendHtml(str) {
 async function resolveFriendUserId() {
     const client = getFriendClient();
     if (typeof currentUser !== 'undefined' && currentUser?.id) return currentUser.id;
+    if (typeof window !== 'undefined' && window.currentUser?.id) return window.currentUser.id;
     if (typeof ensureCurrentUser === 'function') {
         try {
             await ensureCurrentUser();
             if (typeof currentUser !== 'undefined' && currentUser?.id) return currentUser.id;
+            if (typeof window !== 'undefined' && window.currentUser?.id) return window.currentUser.id;
         } catch (_) { }
     }
     if (client?.auth) {
@@ -53,7 +60,7 @@ function extractProfileLabel(profile, fallbackId = '') {
 }
 
 // ==========================================
-// 1. ดึงข้อมูลเพื่อนและคำขอเพื่อน
+// 1. ดึงข้อมูลเพื่อน คำขอเพื่อน และลบเพื่อน
 // ==========================================
 async function refreshFriendLists() {
     const client = getFriendClient();
@@ -101,12 +108,19 @@ async function refreshFriendLists() {
                     friendUserId: otherId,
                     name: extractProfileLabel(prof, otherId),
                     friendCode: prof.friend_code || String(otherId).replace(/-/g, '').slice(0, 8).toUpperCase(),
-                    avatarUrl: prof.avatar_url || prof.avatar || null,
+                    avatarType: prof.avatar_type || (prof.avatar_url ? 'upload' : 'preset'),
+                    avatarPreset: prof.avatar_preset || '🏃',
+                    avatarUrl: prof.avatar_url || prof.avatar || '',
+                    level: Number(prof.level) || 1,
+                    xp: Number(prof.xp) || 0,
+                    clan: prof.clan || '',
+                    role: prof.role || 'user',
+                    equippedPersonalFrameId: prof.equipped_personal_frame_id || null,
+                    profile: prof,
                     since: r.updated_at || r.created_at
                 };
             });
 
-        // คำขอที่ส่งเข้ามาหาเราและยังรอตอบรับ
         cachedPendingRequests = allRows
             .filter((r) => r.status === 'pending' && r.friend_id === myId)
             .map((r) => {
@@ -116,6 +130,9 @@ async function refreshFriendLists() {
                     senderId: r.user_id,
                     name: extractProfileLabel(prof, r.user_id),
                     friendCode: prof.friend_code || String(r.user_id).replace(/-/g, '').slice(0, 8).toUpperCase(),
+                    avatarType: prof.avatar_type || (prof.avatar_url ? 'upload' : 'preset'),
+                    avatarPreset: prof.avatar_preset || '🏃',
+                    avatarUrl: prof.avatar_url || prof.avatar || '',
                     createdAt: r.created_at
                 };
             });
@@ -124,6 +141,117 @@ async function refreshFriendLists() {
     } catch (err) {
         console.error('Error refreshing friend lists:', err);
     }
+}
+
+function closeConfirmRemoveFriendModal() {
+    const modal = document.getElementById('confirm-remove-friend-modal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.innerHTML = '';
+    }
+    pendingRemoveFriendTarget = null;
+}
+
+async function executeRemoveFriend(friendshipId, friendName = 'เพื่อน') {
+    const client = getFriendClient();
+    if (!client || !friendshipId) return;
+
+    try {
+        const { error } = await client
+            .from('friendships')
+            .delete()
+            .eq('id', friendshipId);
+
+        if (error) throw error;
+
+        if (typeof showToast === 'function') {
+            showToast(`🗑️ ลบ "${friendName}" ออกจากรายชื่อเพื่อนแล้ว`);
+        }
+
+        await refreshFriendLists();
+        renderFriendsHubBody();
+
+        if (typeof refreshSocialAvatarsOnMap === 'function') {
+            refreshSocialAvatarsOnMap();
+        }
+    } catch (err) {
+        console.error('Error removing friend:', err);
+        if (typeof showToast === 'function') {
+            showToast('❌ ลบเพื่อนไม่สำเร็จ: ' + (err.message || ''));
+        }
+    }
+}
+
+async function confirmRemoveFriendAction() {
+    if (!pendingRemoveFriendTarget) return;
+    const { friendshipId, friendName, closeProfileAfter } = pendingRemoveFriendTarget;
+    closeConfirmRemoveFriendModal();
+
+    await executeRemoveFriend(friendshipId, friendName);
+
+    if (closeProfileAfter) {
+        wasFriendsHubHiddenForProfile = false;
+        if (typeof closeProfileModal === 'function') {
+            closeProfileModal();
+        }
+        const friendsModal = document.getElementById('friends-hub-modal');
+        if (friendsModal) {
+            if (currentFriendTab === 'friends' || currentFriendTab === 'requests') {
+                renderFriendsHubBody();
+            }
+            friendsModal.style.display = 'flex';
+        }
+    }
+}
+
+function removeFriend(friendshipId, friendName = 'เพื่อน', options = {}) {
+    if (!friendshipId) return;
+
+    const closeProfileAfter = Boolean(options?.closeProfileAfter);
+    pendingRemoveFriendTarget = { friendshipId, friendName, closeProfileAfter };
+
+    let modal = document.getElementById('confirm-remove-friend-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'confirm-remove-friend-modal';
+        modal.style.cssText = [
+            'display:none',
+            'position:fixed',
+            'inset:0',
+            'background:rgba(15,23,42,0.65)',
+            'z-index:100005',
+            'align-items:center',
+            'justify-content:center',
+            'padding:16px'
+        ].join(';');
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) closeConfirmRemoveFriendModal();
+        });
+        document.body.appendChild(modal);
+    } else if (modal.parentElement !== document.body) {
+        document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+        <div style="background:#ffffff; width:100%; max-width:340px; border-radius:20px; padding:20px; box-shadow:0 18px 40px rgba(0,0,0,0.28); text-align:center; color:#0f172a;">
+            <div style="font-size:28px; margin-bottom:6px;">🤝</div>
+            <div style="font-size:15px; font-weight:800; color:#111827; margin-bottom:6px;">ยืนยันการลบเพื่อน</div>
+            <div style="font-size:12.5px; color:#4b5563; line-height:1.5; margin-bottom:16px;">
+                ต้องการลบ <strong>${escapeFriendHtml(friendName)}</strong> ออกจากรายชื่อเพื่อนใช่ไหม?
+            </div>
+            <div style="display:flex; gap:8px;">
+                <button type="button" onclick="closeConfirmRemoveFriendModal()"
+                    style="flex:1; padding:9px 12px; border-radius:11px; border:1px solid #e5e7eb; background:#f9fafb; color:#374151; font-size:12.5px; font-weight:700; cursor:pointer;">
+                    ยกเลิก
+                </button>
+                <button type="button" onclick="confirmRemoveFriendAction()"
+                    style="flex:1; padding:9px 12px; border-radius:11px; border:none; background:#dc2626; color:#ffffff; font-size:12.5px; font-weight:700; cursor:pointer;">
+                    ลบเพื่อน
+                </button>
+            </div>
+        </div>
+    `;
+    modal.style.display = 'flex';
 }
 
 function updateFriendRequestBadges() {
@@ -187,6 +315,7 @@ function ensureFriendsModalDom() {
 }
 
 async function openFriendsModal(initialTab = 'friends') {
+    wasFriendsHubHiddenForProfile = false;
     const modal = ensureFriendsModalDom();
     modal.style.display = 'flex';
     currentFriendTab = ['friends', 'requests', 'add'].includes(initialTab) ? initialTab : 'friends';
@@ -195,6 +324,7 @@ async function openFriendsModal(initialTab = 'friends') {
 }
 
 function closeFriendsModal() {
+    wasFriendsHubHiddenForProfile = false;
     stopFriendQrScanner();
     const modal = document.getElementById('friends-hub-modal');
     if (modal) modal.style.display = 'none';
@@ -240,24 +370,45 @@ async function renderFriendsHubBody() {
             return;
         }
 
-        body.innerHTML = cachedAcceptedFriends.map((f) => `
-            <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:12px; padding:11px 12px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
-                <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-                    <div style="width:38px; height:38px; border-radius:999px; background:#dcfce7; color:#15803d; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                        ${escapeFriendHtml(f.name.charAt(0).toUpperCase())}
-                    </div>
-                    <div style="min-width:0;">
-                        <div style="font-size:13px; font-weight:700; color:#111827; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                            ${escapeFriendHtml(f.name)}
+        body.innerHTML = cachedAcceptedFriends.map((f) => {
+            const avatarHtml = typeof getUserAvatarDisplayHtml === 'function'
+                ? getUserAvatarDisplayHtml({
+                    avatarType: f.avatarType,
+                    avatarPreset: f.avatarPreset,
+                    avatarUrl: f.avatarUrl,
+                    size: 40,
+                    clanFrameSrc: ''
+                })
+                : `<div style="width:40px;height:40px;border-radius:999px;background:#dcfce7;color:#15803d;font-weight:700;display:flex;align-items:center;justify-content:center;">${escapeFriendHtml(f.name.charAt(0).toUpperCase())}</div>`;
+
+            return `
+                <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:12px; padding:11px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <div onclick="openFriendProfileFromHub('${escapeFriendHtml(f.friendUserId)}')"
+                        style="display:flex; align-items:center; gap:10px; min-width:0; flex:1; cursor:pointer;">
+                        <div style="flex-shrink:0;">${avatarHtml}</div>
+                        <div style="min-width:0;">
+                            <div style="font-size:13px; font-weight:700; color:#111827; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                ${escapeFriendHtml(f.name)}
+                            </div>
+                            <div style="font-size:11px; color:#6b7280;">
+                                Lv.${Number(f.level || 1)} • รหัส: ${escapeFriendHtml(f.friendCode)}
+                            </div>
                         </div>
-                        <div style="font-size:11px; color:#6b7280;">รหัสเพื่อน: ${escapeFriendHtml(f.friendCode)}</div>
+                    </div>
+
+                    <div style="display:flex; gap:5px; flex-shrink:0;">
+                        <button type="button" onclick="openFriendProfileFromHub('${escapeFriendHtml(f.friendUserId)}')"
+                            style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; font-weight:700; padding:5px 8px; border-radius:8px; cursor:pointer;">
+                            โปรไฟล์
+                        </button>
+                        <button type="button" onclick="removeFriend('${escapeFriendHtml(f.friendshipId)}', '${escapeFriendHtml(f.name)}')"
+                            style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; font-size:11px; font-weight:700; padding:5px 8px; border-radius:8px; cursor:pointer;">
+                            ลบ
+                        </button>
                     </div>
                 </div>
-                <span style="background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; font-size:11px; font-weight:700; padding:4px 9px; border-radius:999px; flex-shrink:0;">
-                    ✓ เพื่อน
-                </span>
-            </div>
-        `).join('');
+            `;
+        }).join('');
         return;
     }
 
@@ -419,7 +570,6 @@ async function searchAndSendFriendRequest(rawInputOverride = null) {
 
         if (insertErr) throw insertErr;
 
-        // ส่งแจ้งเตือนเข้ากล่องจดหมายผู้รับคำขอ
         await client.from('notifications').insert({
             user_id: targetProfile.id,
             title: '👥 มีคำขอเป็นเพื่อนใหม่',
@@ -548,7 +698,6 @@ async function fetchTransferableStoreCoupons() {
         (campaigns || []).forEach((c) => campaignMap.set(c.id, c));
     }
 
-    // คัดเฉพาะคูปองหน้าร้านที่ยังไม่ถูกใช้งาน และยังไม่เคยถูกโอนมา (โอนได้ครั้งเดียวต่อใบ)
     const storeCoupons = rawCoupons.filter((uc) => {
         const camp = campaignMap.get(uc.campaign_id) || {};
         const cType = String(camp.campaign_type || '').toLowerCase();
@@ -825,4 +974,465 @@ async function confirmTransferStoreCoupon() {
             confirmBtn.textContent = '🎁 ยืนยันโอนสิทธิ์';
         }
     }
+}
+
+// ==========================================
+// 4. หน้าต่างโปรไฟล์ผู้ใช้แบบไดนามิก (Dynamic Explorer Profile Modal)
+// ==========================================
+function ensureProfileModalCloseHook() {
+    if (isProfileModalCloseHooked || typeof window === 'undefined') return;
+    if (typeof window.closeProfileModal !== 'function') return;
+
+    const origCloseProfileModal = window.closeProfileModal;
+    window.closeProfileModal = function wrappedCloseProfileModal(...args) {
+        const result = origCloseProfileModal.apply(this, args);
+        restoreFriendsHubIfNeeded();
+        return result;
+    };
+    isProfileModalCloseHooked = true;
+}
+
+async function openFriendProfileFromHub(targetUserId) {
+    ensureProfileModalCloseHook();
+
+    const friendsModal = document.getElementById('friends-hub-modal');
+    if (friendsModal && friendsModal.style.display !== 'none') {
+        wasFriendsHubHiddenForProfile = true;
+        friendsModal.style.display = 'none';
+    } else {
+        wasFriendsHubHiddenForProfile = false;
+    }
+
+    await openDynamicUserProfileModal(targetUserId);
+}
+
+async function restoreFriendsHubIfNeeded() {
+    if (!wasFriendsHubHiddenForProfile) return;
+    wasFriendsHubHiddenForProfile = false;
+
+    const friendsModal = document.getElementById('friends-hub-modal');
+    if (!friendsModal) return;
+
+    await refreshFriendLists();
+    if (currentFriendTab === 'friends' || currentFriendTab === 'requests') {
+        renderFriendsHubBody();
+    }
+    friendsModal.style.display = 'flex';
+}
+
+async function loadFramesCatalogForProfile(client) {
+    if (Array.isArray(userFramesCatalogCache) && userFramesCatalogCache.length > 0) {
+        return userFramesCatalogCache;
+    }
+    if (!client) return [];
+    try {
+        const { data, error } = await client
+            .from('personal_frames')
+            .select('*')
+            .order('tier_level', { ascending: true });
+        if (!error && Array.isArray(data)) {
+            return data.filter((r) => r.is_active !== false);
+        }
+    } catch (_) { }
+    return [];
+}
+
+async function resolveTargetProfileFrameInfo(client, prof = {}) {
+    const targetId = prof?.id;
+    const personalFrameId = prof?.equipped_personal_frame_id || null;
+    const clanTier = Number(prof?.equipped_clan_frame_tier) || 0;
+    const clanLevel = Number(prof?.clan_level || prof?.clan_total_xp ? 1 : 1) || 1;
+
+    const catalog = await loadFramesCatalogForProfile(client);
+
+    let ownedPersonalFrameRow = null;
+    if (client && targetId && personalFrameId) {
+        try {
+            const { data: ownedRows } = await client
+                .from('user_personal_frames')
+                .select('*')
+                .eq('user_id', targetId);
+
+            if (Array.isArray(ownedRows)) {
+                ownedPersonalFrameRow = ownedRows.find(
+                    (r) => String(r.frame_id || r.item_id) === String(personalFrameId)
+                ) || null;
+            }
+        } catch (_) { }
+    }
+
+    if (typeof resolveMemberActiveFrame === 'function') {
+        const resolved = resolveMemberActiveFrame({
+            equippedPersonalFrameId: personalFrameId,
+            ownedPersonalFrameRow,
+            equippedClanFrameTier: prof?.clan ? clanTier : 0,
+            clanLevel,
+            catalog
+        });
+        if (resolved && resolved.src) {
+            return resolved;
+        }
+    }
+
+    if (personalFrameId && Array.isArray(catalog) && catalog.length > 0) {
+        const matched = catalog.find((f) => String(f.id) === String(personalFrameId));
+        if (matched && matched.is_active !== false) {
+            const fallbackUrl = typeof getFrameAssetUrl === 'function'
+                ? getFrameAssetUrl(matched)
+                : String(
+                    matched.asset_path ||
+                    matched.webm_path ||
+                    matched.image_path ||
+                    matched.frame_image_path ||
+                    matched.frame_url ||
+                    ''
+                ).trim();
+
+            if (fallbackUrl) {
+                return {
+                    src: fallbackUrl,
+                    source: 'personal',
+                    label: matched.name || 'กรอบโปรไฟล์ส่วนตัว'
+                };
+            }
+        }
+    }
+
+    if (prof?.clan && clanTier >= 1 && clanTier <= 4) {
+        const clanSrc = typeof getClanFramePathByTier === 'function'
+            ? getClanFramePathByTier(clanTier)
+            : `assets-frames-clan/clan-${clanTier}.png`;
+        if (clanSrc) {
+            return {
+                src: clanSrc,
+                source: 'clan',
+                label: `กรอบแคลนขั้น ${clanTier}`
+            };
+        }
+    }
+
+    return { src: '', source: 'none', label: '' };
+}
+
+function buildExplorerAvatarShowcaseHtml(prof = {}, displayName = 'นักสำรวจ', friendCode = '', frameInfo = {}) {
+    const safeName = escapeFriendHtml(displayName);
+    const avatarUrl = prof?.avatar_url || prof?.avatar || '';
+    const avatarPreset = prof?.avatar_preset || '🏃';
+    const avatarType = prof?.avatar_type || (avatarUrl ? 'upload' : 'preset');
+    const frameSrc = String(frameInfo?.src || '').trim();
+    const frameLabel = frameInfo?.label || 'กรอบโปรไฟล์นักสำรวจ';
+
+    const frameOverlayHtml = frameSrc
+        ? (typeof buildFrameMediaHtml === 'function'
+            ? buildFrameMediaHtml(frameSrc, {
+                alt: frameLabel,
+                styleExtra: 'width:132%; height:132%; z-index:3;'
+            })
+            : (/\.webm(\?.*)?$/i.test(frameSrc)
+                ? `<video src="${escapeFriendHtml(frameSrc)}" autoplay loop muted playsinline style="position:absolute;left:50%;top:50%;width:132%;height:132%;transform:translate(-50%,-50%);object-fit:contain;pointer-events:none;z-index:3;"></video>`
+                : `<img src="${escapeFriendHtml(frameSrc)}" alt="${escapeFriendHtml(frameLabel)}" style="position:absolute;left:50%;top:50%;width:132%;height:132%;transform:translate(-50%,-50%);object-fit:contain;pointer-events:none;z-index:3;" onerror="this.style.display='none';" />`))
+        : '';
+
+    const innerAvatarHtml = typeof getUserAvatarDisplayHtml === 'function'
+        ? getUserAvatarDisplayHtml({
+            avatarType,
+            avatarPreset,
+            avatarUrl,
+            size: 70,
+            clanFrameSrc: ''
+        })
+        : (avatarUrl
+            ? `<img src="${escapeFriendHtml(avatarUrl)}" alt="${safeName}" style="width:70px;height:70px;border-radius:50%;object-fit:cover;display:block;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+               <div style="display:none;width:70px;height:70px;border-radius:50%;background:linear-gradient(135deg,#10b981,#0f766e);color:#fff;font-size:26px;font-weight:800;align-items:center;justify-content:center;">${escapeFriendHtml(avatarPreset)}</div>`
+            : `<div style="width:70px;height:70px;border-radius:50%;background:linear-gradient(135deg,#10b981,#0f766e);color:#fff;font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;">${escapeFriendHtml(avatarPreset)}</div>`);
+
+    const frameTagHtml = frameSrc && frameInfo?.source === 'personal'
+        ? `<div style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(16,185,129,0.14);color:#047857;font-size:10.5px;font-weight:700;">
+               <span>✨ ${escapeFriendHtml(frameLabel)}</span>
+           </div>`
+        : (frameSrc && frameInfo?.source === 'clan'
+            ? `<div style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(14,165,233,0.14);color:#0369a1;font-size:10.5px;font-weight:700;">
+                   <span>🛡️ ${escapeFriendHtml(frameLabel)}</span>
+               </div>`
+            : '');
+
+    return `
+        <!-- โซนที่ 1: เลเยอร์กรอบและอวาตาร์ (มีระยะเผื่อไม่ให้ขอบกรอบล้ำไปทับข้อความด้านล่าง) -->
+        <div style="min-height:122px;padding:10px 0 6px;display:flex;align-items:center;justify-content:center;">
+            <div style="position:relative;width:96px;height:96px;display:flex;align-items:center;justify-content:center;overflow:visible;">
+                <div style="position:absolute;inset:8px;border-radius:50%;background:radial-gradient(circle,rgba(16,185,129,0.22) 0%,rgba(16,185,129,0) 72%);"></div>
+                <div style="position:relative;z-index:2;border-radius:50%;box-shadow:0 8px 20px rgba(15,23,42,0.16);">
+                    ${innerAvatarHtml}
+                </div>
+                ${frameOverlayHtml}
+            </div>
+        </div>
+
+        <!-- โซนที่ 2: ป้ายชื่อกรอบและรหัสเพื่อน (แยกระยะชัดเจน) -->
+        <div style="margin-top:8px;display:flex;flex-direction:column;align-items:center;gap:6px;">
+            ${frameTagHtml}
+            ${friendCode ? `<div style="font-size:11px;color:#64748b;">รหัสเพื่อน: <strong style="color:#0f172a;">${escapeFriendHtml(friendCode)}</strong></div>` : ''}
+        </div>
+    `;
+}
+
+async function resolveTargetClanBadgeLabel(client, prof = {}) {
+    const rawClan = String(prof?.clan || '').trim();
+    if (!rawClan || ['none', 'empty', 'null', 'undefined'].includes(rawClan.toLowerCase())) {
+        return '';
+    }
+
+    if (typeof resolveClanBadgeText === 'function' && client) {
+        try {
+            const { data: clansData } = await client.from('clans').select('id, name, tag');
+            if (Array.isArray(clansData) && clansData.length > 0) {
+                return resolveClanBadgeText(rawClan, clansData);
+            }
+        } catch (_) { }
+    }
+
+    return rawClan;
+}
+
+function getTargetProfileVisibilityMode(prof = {}) {
+    const raw = String(
+        prof?.profile_visibility ??
+        prof?.visibility ??
+        prof?.privacy_mode ??
+        'public'
+    ).trim().toLowerCase();
+
+    if (['friends', 'friend', 'friends_only', 'only_friends'].includes(raw)) return 'friends';
+    if (['private', 'hidden', 'minimal', 'secret'].includes(raw)) return 'private';
+    return 'public';
+}
+
+function buildXpProgressBarHtml(xpVal, lvState) {
+    const currentXp = Math.max(0, Number(xpVal) || 0);
+    const nextThreshold = Number(lvState?.nextLevelXp || lvState?.nextXp || lvState?.targetXp || 0);
+    const prevThreshold = Number(lvState?.currentLevelXp || lvState?.prevXp || 0);
+
+    let pct = 65;
+    let rightText = `${currentXp.toLocaleString('th-TH')} XP`;
+
+    if (nextThreshold > prevThreshold) {
+        pct = Math.max(6, Math.min(100, Math.round(((currentXp - prevThreshold) / (nextThreshold - prevThreshold)) * 100)));
+        rightText = `${currentXp.toLocaleString('th-TH')} / ${nextThreshold.toLocaleString('th-TH')} XP`;
+    } else if (nextThreshold > 0) {
+        pct = Math.max(6, Math.min(100, Math.round((currentXp / nextThreshold) * 100)));
+        rightText = `${currentXp.toLocaleString('th-TH')} / ${nextThreshold.toLocaleString('th-TH')} XP`;
+    }
+
+    return `
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.22);">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#475569;margin-bottom:6px;">
+                <span>⚡ ความคืบหน้าเลเวล</span>
+                <span>${escapeFriendHtml(rightText)}</span>
+            </div>
+            <div style="width:100%;height:7px;background:rgba(15,23,42,0.08);border-radius:999px;overflow:hidden;">
+                <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#16a34a,#0ea5e9);border-radius:999px;"></div>
+            </div>
+        </div>
+    `;
+}
+
+async function openDynamicUserProfileModal(targetUserId) {
+    ensureProfileModalCloseHook();
+
+    const client = getFriendClient();
+    const myId = await resolveFriendUserId();
+    if (!client || !targetUserId) return;
+
+    const modal = typeof ensureProfileModalOverlay === 'function'
+        ? ensureProfileModalOverlay()
+        : document.getElementById('profile-dynamic-modal');
+    if (!modal) return;
+
+    modal.innerHTML = `
+        <div style="background:linear-gradient(180deg,#f4fbf7 0%,#e8f3ee 100%); width:100%; max-width:420px; border-radius:24px; padding:26px 20px; text-align:center; color:#334155; font-size:13px; box-shadow:0 20px 45px rgba(15,23,42,0.3);">
+            ⏳ กำลังโหลดโปรไฟล์นักสำรวจ...
+        </div>
+    `;
+    modal.style.display = 'flex';
+
+    try {
+        const [{ data: prof, error: profErr }, { data: journeys }] = await Promise.all([
+            client.from('profiles').select('*').eq('id', targetUserId).maybeSingle(),
+            client
+                .from('journeys')
+                .select('id, distance_meters, steps, is_captured')
+                .eq('user_id', targetUserId)
+        ]);
+
+        if (profErr || !prof) {
+            modal.innerHTML = `
+                <div style="background:#f8fafc; width:100%; max-width:390px; border-radius:22px; padding:22px; text-align:center; box-shadow:0 16px 38px rgba(0,0,0,0.28);">
+                    <div style="font-size:14px; font-weight:700; color:#dc2626; margin-bottom:12px;">ไม่พบข้อมูลโปรไฟล์ผู้ใช้นี้</div>
+                    <button type="button" onclick="closeProfileModal()" style="padding:8px 18px; border-radius:10px; border:none; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">ปิด</button>
+                </div>
+            `;
+            return;
+        }
+
+        const displayName = extractProfileLabel(prof, targetUserId);
+        const friendCode = prof.friend_code || String(targetUserId).replace(/-/g, '').slice(0, 8).toUpperCase();
+        const xpVal = Number(prof.xp) || 0;
+        const lvState = typeof calculateUserLevelState === 'function'
+            ? calculateUserLevelState(xpVal)
+            : { level: Number(prof.level) || 1, tier: { tier: 1, name: 'นักสำรวจ' } };
+
+        const shieldHtml = typeof renderHonorShieldBadge === 'function'
+            ? renderHonorShieldBadge(lvState.level, { size: 28 })
+            : `<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.14);color:#047857;font-weight:800;">Lv.${lvState.level}</span>`;
+
+        const [clanBadgeText, frameInfo] = await Promise.all([
+            resolveTargetClanBadgeLabel(client, prof),
+            resolveTargetProfileFrameInfo(client, prof)
+        ]);
+
+        const avatarShowcaseHtml = buildExplorerAvatarShowcaseHtml(prof, displayName, friendCode, frameInfo);
+
+        const matchedFriend = cachedAcceptedFriends.find((f) => String(f.friendUserId) === String(targetUserId));
+        const isSelf = myId && String(myId) === String(targetUserId);
+        const isAcceptedFriend = Boolean(matchedFriend);
+        const visibilityMode = getTargetProfileVisibilityMode(prof);
+
+        const canViewFullDetails = isSelf
+            || visibilityMode === 'public'
+            || (visibilityMode === 'friends' && isAcceptedFriend);
+
+        const tripList = Array.isArray(journeys) ? journeys : [];
+        const totalKm = (tripList.reduce((sum, j) => sum + (Number(j.distance_meters) || 0), 0) / 1000).toFixed(2);
+        const capturedCount = tripList.filter((j) => Boolean(j.is_captured)).length;
+
+        let privacyNoticeHtml = '';
+        let detailsSectionHtml = '';
+
+        if (canViewFullDetails) {
+            const xpBarHtml = buildXpProgressBarHtml(xpVal, lvState);
+            detailsSectionHtml = `
+                ${xpBarHtml}
+
+                <div style="display:grid; grid-template-columns:repeat(3, 1fr); margin-top:14px; background:rgba(255,255,255,0.58); border-radius:16px; overflow:hidden; text-align:center;">
+                    <div style="padding:12px 6px; border-right:1px solid rgba(148,163,184,0.2);">
+                        <div style="font-size:10.5px; color:#64748b; font-weight:600;">ระยะทางรวม</div>
+                        <div style="font-size:14.5px; font-weight:800; color:#0f172a; margin-top:3px;">${totalKm} กม.</div>
+                    </div>
+                    <div style="padding:12px 6px; border-right:1px solid rgba(148,163,184,0.2); background:rgba(16,185,129,0.06);">
+                        <div style="font-size:10.5px; color:#64748b; font-weight:600;">ยึดพื้นที่</div>
+                        <div style="font-size:14.5px; font-weight:800; color:#15803d; margin-top:3px;">${capturedCount} โซน</div>
+                    </div>
+                    <div style="padding:12px 6px;">
+                        <div style="font-size:10.5px; color:#64748b; font-weight:600;">รอบเดิน/วิ่ง</div>
+                        <div style="font-size:14.5px; font-weight:800; color:#0f172a; margin-top:3px;">${tripList.length} รอบ</div>
+                    </div>
+                </div>
+            `;
+        } else {
+            const noticeText = visibilityMode === 'friends'
+                ? '🔒 นักสำรวจคนนี้จำกัดการดูสถิติและรายละเอียดไว้เฉพาะเพื่อนเท่านั้น'
+                : '🔒 นักสำรวจคนนี้ซ่อนรายละเอียดสถิติการสำรวจไว้เป็นส่วนตัว';
+
+            privacyNoticeHtml = `
+                <div style="margin-top:10px;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(245,158,11,0.16);color:#92400e;font-size:11px;font-weight:700;">
+                    <span>${visibilityMode === 'friends' ? '👥 เฉพาะเพื่อน' : '🙈 ซ่อนรายละเอียด'}</span>
+                </div>
+            `;
+
+            detailsSectionHtml = `
+                <div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(148,163,184,0.22);text-align:center;">
+                    <div style="font-size:13px;font-weight:800;color:#1e293b;margin-bottom:4px;">${escapeFriendHtml(noticeText)}</div>
+                    <div style="font-size:11.5px;color:#64748b;line-height:1.45;">
+                        ยังแสดงข้อมูลประจำตัว กรอบอวาตาร์ เลเวล และสังกัดแคลนตามปกติ
+                    </div>
+                </div>
+            `;
+        }
+
+        let actionButtonsHtml = '';
+        if (!isSelf && isAcceptedFriend) {
+            actionButtonsHtml = `
+                <div style="display:flex; gap:8px; margin-top:16px;">
+                    <button type="button" onclick="closeProfileModal(); openTransferCouponModal(null, 'คูปองกิจกรรมหน้าร้าน');"
+                        style="flex:1; padding:10px 12px; border-radius:12px; border:none; background:linear-gradient(135deg,#16a34a,#15803d); color:#fff; font-size:12px; font-weight:700; cursor:pointer; box-shadow:0 6px 14px rgba(22,163,74,0.22);">
+                        🎁 โอนคูปองให้เพื่อน
+                    </button>
+                    <button type="button" onclick="removeFriend('${escapeFriendHtml(matchedFriend.friendshipId)}', '${escapeFriendHtml(displayName)}', { closeProfileAfter: true });"
+                        style="padding:10px 13px; border-radius:12px; border:1px solid rgba(220,38,38,0.28); background:rgba(254,242,242,0.85); color:#dc2626; font-size:12px; font-weight:700; cursor:pointer;">
+                        ลบเพื่อน
+                    </button>
+                </div>
+            `;
+        } else if (!isSelf && myId) {
+            actionButtonsHtml = `
+                <div style="margin-top:16px;">
+                    <button type="button" onclick="searchAndSendFriendRequest('${escapeFriendHtml(friendCode)}')"
+                        style="width:100%; padding:10px 12px; border-radius:12px; border:none; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; font-size:12px; font-weight:700; cursor:pointer; box-shadow:0 6px 14px rgba(37,99,235,0.22);">
+                        + ส่งคำขอเป็นเพื่อน
+                    </button>
+                </div>
+            `;
+        }
+
+        const clanChipHtml = clanBadgeText
+            ? `<div style="margin-top:8px;display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:rgba(16,185,129,0.13);color:#065f46;font-size:11.5px;font-weight:700;">
+                   <span>🛡️ แคลน:</span>
+                   <span>${escapeFriendHtml(clanBadgeText)}</span>
+               </div>`
+            : `<div style="margin-top:8px;display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;background:rgba(15,23,42,0.06);color:#64748b;font-size:11px;font-weight:600;">
+                   <span>ยังไม่มีสังกัดแคลน</span>
+               </div>`;
+
+        modal.innerHTML = `
+            <div style="background:linear-gradient(180deg,#f5fbf8 0%,#e7f3ed 55%,#dfeee7 100%); width:100%; max-width:420px; max-height:90vh; overflow-y:auto; border-radius:24px; padding:20px; box-shadow:0 20px 45px rgba(15,23,42,0.32); color:#0f172a;">
+                <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:12px; border-bottom:1px solid rgba(148,163,184,0.22);">
+                    <div style="display:flex; align-items:center; gap:7px;">
+                        <span style="font-size:17px;">🧭</span>
+                        <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">โปรไฟล์นักสำรวจ</h3>
+                    </div>
+                    <button type="button" onclick="closeProfileModal()"
+                        style="background:rgba(15,23,42,0.08); border:none; width:30px; height:30px; border-radius:50%; font-size:14px; font-weight:800; color:#334155; cursor:pointer;">✕</button>
+                </div>
+
+                <div style="padding-top:12px; text-align:center;">
+                    ${avatarShowcaseHtml}
+
+                    <div style="font-size:18px; font-weight:800; color:#0f172a; margin-top:8px; word-break:break-word;">
+                        ${escapeFriendHtml(displayName)}
+                    </div>
+
+                    <div style="display:flex; align-items:center; justify-content:center; gap:7px; margin-top:8px; flex-wrap:wrap;">
+                        ${shieldHtml}
+                        <span style="font-size:12.5px; font-weight:800; color:#0f172a;">
+                            Lv.${lvState.level}${lvState.tier?.name ? ` (${escapeFriendHtml(lvState.tier.name)})` : ''}
+                        </span>
+                    </div>
+
+                    <div>${clanChipHtml}</div>
+                    ${privacyNoticeHtml}
+                </div>
+
+                ${detailsSectionHtml}
+                ${actionButtonsHtml}
+            </div>
+        `;
+        modal.style.display = 'flex';
+    } catch (err) {
+        console.error('openDynamicUserProfileModal error:', err);
+        modal.innerHTML = `
+            <div style="background:#f8fafc; width:100%; max-width:390px; border-radius:22px; padding:20px; text-align:center; box-shadow:0 16px 38px rgba(0,0,0,0.28);">
+                <div style="font-size:13px; color:#dc2626; margin-bottom:10px;">โหลดโปรไฟล์ไม่สำเร็จ: ${escapeFriendHtml(err.message || '')}</div>
+                <button type="button" onclick="closeProfileModal()" style="padding:8px 16px; border-radius:10px; border:none; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">ปิด</button>
+            </div>
+        `;
+    }
+}
+
+if (typeof window !== 'undefined') {
+    window.closeConfirmRemoveFriendModal = closeConfirmRemoveFriendModal;
+    window.confirmRemoveFriendAction = confirmRemoveFriendAction;
+    window.removeFriend = removeFriend;
+    window.openFriendProfileFromHub = openFriendProfileFromHub;
+    window.restoreFriendsHubIfNeeded = restoreFriendsHubIfNeeded;
+    window.openDynamicUserProfileModal = openDynamicUserProfileModal;
 }
