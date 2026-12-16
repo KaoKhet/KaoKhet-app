@@ -1177,21 +1177,42 @@ function buildExplorerAvatarShowcaseHtml(prof = {}, displayName = 'นักส�
 }
 
 async function resolveTargetClanBadgeLabel(client, prof = {}) {
-    const rawClan = String(prof?.clan || '').trim();
-    if (!rawClan || ['none', 'empty', 'null', 'undefined'].includes(rawClan.toLowerCase())) {
-        return '';
-    }
+    const targetId = prof?.id;
+    if (!client || !targetId) return '--';
 
-    if (typeof resolveClanBadgeText === 'function' && client) {
-        try {
-            const { data: clansData } = await client.from('clans').select('id, name, tag');
-            if (Array.isArray(clansData) && clansData.length > 0) {
-                return resolveClanBadgeText(rawClan, clansData);
-            }
-        } catch (_) { }
-    }
+    try {
+        const { data: memberRows, error: memErr } = await client
+            .from('clan_members')
+            .select('id, clan_id, user_id, role, joined_at')
+            .eq('user_id', targetId);
 
-    return rawClan;
+        if (memErr || !Array.isArray(memberRows) || memberRows.length === 0) {
+            return '--';
+        }
+
+        const clanId = memberRows[0]?.clan_id;
+        if (!clanId) return '--';
+
+        const { data: clanRow, error: clanErr } = await client
+            .from('clans')
+            .select('id, name, tag, is_active')
+            .eq('id', clanId)
+            .maybeSingle();
+
+        if (clanErr || !clanRow || clanRow.is_active === false) {
+            return '--';
+        }
+
+        const clanName = String(clanRow.name || '').trim();
+        const clanTag = String(clanRow.tag || '').trim();
+
+        if (clanName && clanTag) return `${clanName} (${clanTag})`;
+        if (clanName) return clanName;
+        if (clanTag) return clanTag;
+        return '--';
+    } catch (_) {
+        return '--';
+    }
 }
 
 function getTargetProfileVisibilityMode(prof = {}) {
