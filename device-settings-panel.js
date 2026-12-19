@@ -8,8 +8,14 @@ export class DeviceSettingsPanel {
     this._savedDevices = [];
 
     this._unsubscribe = this.sensorManager.subscribe(() => this.render());
+    this.render();
+  }
+
+  async init() {
     if (this.userId) {
-      this.loadDevicesList();
+      await this.loadDevicesList();
+    } else {
+      this.render();
     }
   }
 

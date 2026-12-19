@@ -38,12 +38,11 @@
         }
 
         .brand {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-weight: 800;
-            font-size: 16px;
-            cursor: pointer;
+            background: transparent;
+            border: none;
+            color: inherit;
+            padding: 0;
+            font-family: inherit;
         }
 
         .topbar-right {
@@ -336,9 +335,9 @@
 
 <body>
     <header class="topbar">
-        <div class="brand" onclick="openView('home')">
+        <button class="brand" type="button" onclick="openView('home')">
             <span>🛡️ KaoKhet Admin Portal</span>
-        </div>
+        </button>
         <div class="topbar-right">
             <span id="admin-gate-status" class="admin-badge">กำลังตรวจสอบสิทธิ์...</span>
             <nav class="nav-buttons">
@@ -395,7 +394,7 @@
         </div>
 
         <div class="cards-grid">
-            <div class="menu-card" onclick="openView('merchant')">
+            <div class="menu-card">
                 <div>
                     <div class="card-icon icon-merchant">🏪</div>
                     <h2>จัดการผู้ประกอบการและรางวัลออนไลน์</h2>
@@ -405,13 +404,12 @@
                     </p>
                 </div>
                 <div class="card-footer">
-                    <button class="btn-open" type="button">เปิดใช้งานหน้านี้ →</button>
-                    <a class="btn-new-tab" href="admin-merchant.html" target="_blank"
-                        onclick="event.stopPropagation()">เปิดแท็บใหม่ ↗</a>
+                    <button class="btn-open" type="button" onclick="openView('merchant')">เปิดใช้งานหน้านี้ →</button>
+                    <a class="btn-new-tab" href="admin-merchant.html" target="_blank">เปิดแท็บใหม่ ↗</a>
                 </div>
             </div>
 
-            <div class="menu-card" onclick="openView('appeal')">
+            <div class="menu-card">
                 <div>
                     <div class="card-icon icon-appeal">⚖️</div>
                     <h2>ตรวจสอบคำอุทธรณ์ทริป (Journey Appeals)</h2>
@@ -421,9 +419,8 @@
                     </p>
                 </div>
                 <div class="card-footer">
-                    <button class="btn-open" type="button">เปิดใช้งานหน้านี้ →</button>
-                    <a class="btn-new-tab" href="journeyAppea.html" target="_blank"
-                        onclick="event.stopPropagation()">เปิดแท็บใหม่ ↗</a>
+                    <button class="btn-open" type="button" onclick="openView('appeal')">เปิดใช้งานหน้านี้ →</button>
+                    <a class="btn-new-tab" href="journeyAppea.html" target="_blank">เปิดแท็บใหม่ ↗</a>
                 </div>
             </div>
         </div>

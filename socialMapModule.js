@@ -359,6 +359,8 @@ async function refreshSocialAvatarsOnMap(force = false) {
     isSocialAvatarsLoading = true;
 
     try {
+        let retryOnce = force === 'retry';
+
         do {
             pendingSocialAvatarsRefresh = false;
 
@@ -606,7 +608,10 @@ async function refreshSocialAvatarsOnMap(force = false) {
                     peerAvatarMarkers.delete(existingPeerId);
                 }
             }
-        } while (pendingSocialAvatarsRefresh || force === 'retry');
+            if (retryOnce) {
+                retryOnce = false;
+            }
+        } while (pendingSocialAvatarsRefresh);
     } finally {
         isSocialAvatarsLoading = false;
     }
