@@ -359,7 +359,8 @@ async function refreshSocialAvatarsOnMap(force = false) {
     isSocialAvatarsLoading = true;
 
     try {
-        let retryOnce = force === 'retry';
+        const forceMode = String(force ?? '');
+        let retryOnce = forceMode === 'retry';
 
         do {
             pendingSocialAvatarsRefresh = false;
