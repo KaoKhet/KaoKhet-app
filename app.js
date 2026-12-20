@@ -135,6 +135,44 @@ function closeTopLayer(modalId) {
 // 🔐 ระบบล็อกอิน & โปรไฟล์ผู้ใช้จริง (Supabase Auth)
 // ==========================================
 
+const KK_SWITCH_ACCOUNT_KEY = 'kaokhet_switching_account';
+let kkSplashHidden = false;
+
+function hideAppSplash(delayMs = 0) {
+  if (kkSplashHidden) return;
+  const run = () => {
+    const splash = document.getElementById('kk-splash');
+    if (!splash) return;
+    splash.classList.add('is-hidden');
+    kkSplashHidden = true;
+  };
+  if (delayMs > 0) {
+    setTimeout(run, delayMs);
+  } else {
+    requestAnimationFrame(run);
+  }
+}
+
+function markAccountSwitchBeforeSignOut() {
+  try {
+    sessionStorage.setItem(KK_SWITCH_ACCOUNT_KEY, '1');
+  } catch (_) { }
+}
+
+function hasAccountSwitchFlag() {
+  try {
+    return sessionStorage.getItem(KK_SWITCH_ACCOUNT_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function clearAccountSwitchFlag() {
+  try {
+    sessionStorage.removeItem(KK_SWITCH_ACCOUNT_KEY);
+  } catch (_) { }
+}
+
 const POST_LOGIN_RELOAD_GUARD_KEY = 'kaokhet_post_login_reloaded_user';
 
 function showPostLoginReloadOverlay(statusText = 'กำลังรีเฟรชข้อมูลบัญชีใหม่...') {
@@ -213,6 +251,7 @@ function showAuthScreen() {
     authScreen.style.display = 'flex';
     authScreen.classList.add('active');
   }
+  hideAppSplash(150);
 }
 
 async function handleAuthLogin(e) {
@@ -220,21 +259,35 @@ async function handleAuthLogin(e) {
   const email = document.getElementById('auth-email')?.value.trim() || '';
   const password = document.getElementById('auth-password')?.value.trim() || '';
   const rawDisplayName = document.getElementById('auth-display-name')?.value.trim() || '';
+  const submitBtn = document.getElementById('auth-submit-btn');
+  const prevBtnText = submitBtn ? submitBtn.textContent : '';
 
   if (!supabaseClient) {
     showToast('❌ ไม่พบการเชื่อมต่อฐานข้อมูล Supabase');
     return;
   }
 
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'กำลังตรวจสอบบัญชี...';
+  }
+
   try {
-    let { data: signInData, error: signInError } = await supabaseClient.auth.signInWithPassword({
+    const { data: signInData, error: signInError } = await supabaseClient.auth.signInWithPassword({
       email,
       password
     });
 
     if (!signInError && signInData?.user) {
       await initUserProfile(signInData.user, rawDisplayName);
-      if (triggerPostLoginAutoRefresh(signInData.user.id)) return;
+      if (hasAccountSwitchFlag()) {
+        clearAccountSwitchFlag();
+        showPostLoginReloadOverlay('กำลังล้างแคชและเปิดบัญชีใหม่...');
+        setTimeout(() => {
+          window.location.reload();
+        }, 140);
+        return;
+      }
       loginSuccess(signInData.user.email);
       return;
     }
@@ -254,13 +307,25 @@ async function handleAuthLogin(e) {
 
     if (signUpData?.user && signUpData?.session) {
       await initUserProfile(signUpData.user, rawDisplayName);
-      if (triggerPostLoginAutoRefresh(signUpData.user.id)) return;
+      if (hasAccountSwitchFlag()) {
+        clearAccountSwitchFlag();
+        showPostLoginReloadOverlay('กำลังล้างแคชและเปิดบัญชีใหม่...');
+        setTimeout(() => {
+          window.location.reload();
+        }, 140);
+        return;
+      }
       loginSuccess(signUpData.user.email);
     } else if (signUpData?.user) {
       showToast('📩 สมัครสมาชิกแล้ว กรุณายืนยันอีเมลก่อนเข้าสู่ระบบครับ');
     }
   } catch (err) {
     showToast('❌ เกิดข้อผิดพลาดในการเชื่อมต่อระบบสมาชิก');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = prevBtnText || 'เข้าสู่ระบบ / สมัครสมาชิก';
+    }
   }
 }
 
@@ -323,6 +388,7 @@ async function initUserProfile(user, preferredDisplayName = '') {
 
 async function restoreSessionOnLoad() {
   if (!supabaseClient || !supabaseClient.auth) {
+    clearAccountSwitchFlag();
     showAuthScreen();
     return;
   }
@@ -330,7 +396,14 @@ async function restoreSessionOnLoad() {
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
     if (session?.user) {
-      if (triggerPostLoginAutoRefresh(session.user.id)) return;
+      if (hasAccountSwitchFlag()) {
+        clearAccountSwitchFlag();
+        showPostLoginReloadOverlay('กำลังล้างแคชและเปิดบัญชีใหม่...');
+        setTimeout(() => {
+          window.location.reload();
+        }, 140);
+        return;
+      }
 
       const authScreen = document.getElementById('screen-auth');
       if (authScreen) {
@@ -341,10 +414,12 @@ async function restoreSessionOnLoad() {
       await initUserProfile(session.user);
       loginSuccess(session.user.email);
     } else {
+      clearAccountSwitchFlag();
       showAuthScreen();
     }
   } catch (err) {
     console.error('Error restoring session:', err);
+    clearAccountSwitchFlag();
     showAuthScreen();
   }
 }
@@ -404,10 +479,16 @@ function loginSuccess(emailOrName) {
 
   const label = currentProfile?.display_name || emailOrName || 'ผู้ใช้งาน';
   showToast(`🎉 ยินดีต้อนรับคุณ ${label}`);
-  checkTerritoryDefenseAlert();
+  setTimeout(() => {
+    checkTerritoryDefenseAlert();
+  }, 1200);
+
+  hideAppSplash(250);
 }
 
 async function handleLogout() {
+  markAccountSwitchBeforeSignOut();
+
   currentUser = null;
   window.currentUser = null;
   currentProfile = {
