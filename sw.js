@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaokhet-v1';
+const CACHE_NAME = 'kaokhet-v2-20261222';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -29,19 +29,42 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
 
+    const url = new URL(event.request.url);
+    const isSameOrigin = url.origin === self.location.origin;
+
+    // ไม่ดักแคชคำขอข้าม origin (เช่น Supabase REST/Auth/Tiles)
+    if (!isSameOrigin) return;
+
+    // Navigation / HTML: Network-First เพื่อลดปัญหาติดหน้าเก่าหลัง deploy
+    if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+        event.respondWith(
+            fetch(event.request)
+                .then((response) => {
+                    if (response && response.ok) {
+                        const copy = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+                    }
+                    return response;
+                })
+                .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./index.html')))
+        );
+        return;
+    }
+
+    // Static assets (same-origin): Stale-While-Revalidate แบบปลอดภัย
     event.respondWith(
         caches.match(event.request).then((cached) => {
-            return (
-                cached ||
-                fetch(event.request).then((response) => {
-                    const url = new URL(event.request.url);
-                    if (url.origin === self.location.origin && response.ok) {
+            const networkFetch = fetch(event.request)
+                .then((response) => {
+                    if (response && response.ok) {
                         const copy = response.clone();
                         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
                     }
                     return response;
                 })
-            );
+                .catch(() => cached);
+
+            return cached || networkFetch;
         })
     );
 });

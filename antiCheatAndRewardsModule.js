@@ -32,11 +32,16 @@ let antiCheatTripState = {
 
 async function notifyAntiCheatLine(eventType, reason, details = {}) {
     try {
+        const headers = {
+            'Content-Type': 'application/json'
+        };
+        if (typeof ANTI_CHEAT_WEBHOOK_SECRET === 'string' && ANTI_CHEAT_WEBHOOK_SECRET) {
+            headers['x-webhook-secret'] = ANTI_CHEAT_WEBHOOK_SECRET;
+        }
+
         await fetch(ANTI_CHEAT_WEBHOOK_URL, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers,
             body: JSON.stringify({
                 event_type: eventType,
                 reason,
@@ -180,32 +185,38 @@ function evaluateJourneyFairPlay({ distanceKm = 0, elapsedSec = 0, stepsCount = 
 }
 
 async function syncSensorSummaryToJourney(journeyId, sensorSummary) {
-    if (!journeyId || !sensorSummary || typeof sensorSummary !== 'object' || !supabaseClient) return;
+    const client = (typeof getSupabaseClient === 'function' ? getSupabaseClient() : null)
+        || (typeof supabaseClient !== 'undefined' ? supabaseClient : null);
+    if (!journeyId || !sensorSummary || typeof sensorSummary !== 'object' || !client) return;
 
     const updatePayload = {};
-    if (typeof sensorSummary.avg_heart_rate === 'number' && Number.isFinite(sensorSummary.avg_heart_rate)) {
-        updatePayload.avg_heart_rate = sensorSummary.avg_heart_rate;
+    const avgHr = sensorSummary.avg_heart_rate ?? sensorSummary.heart_rate;
+    if (typeof avgHr === 'number' && Number.isFinite(avgHr)) {
+        updatePayload.avg_heart_rate = avgHr;
     }
     if (typeof sensorSummary.cadence === 'number' && Number.isFinite(sensorSummary.cadence)) {
         updatePayload.cadence = sensorSummary.cadence;
     }
-    if (sensorSummary.skin_temp_avg !== undefined) {
-        updatePayload.skin_temp_avg = sensorSummary.skin_temp_avg;
+    const skinTemp = sensorSummary.skin_temp_avg ?? sensorSummary.skin_temp;
+    if (typeof skinTemp === 'number' && Number.isFinite(skinTemp)) {
+        updatePayload.skin_temp_avg = skinTemp;
     }
-    if (sensorSummary.spo2_avg !== undefined) {
-        updatePayload.spo2_avg = sensorSummary.spo2_avg;
+    const spo2 = sensorSummary.spo2_avg ?? sensorSummary.spo2;
+    if (typeof spo2 === 'number' && Number.isFinite(spo2)) {
+        updatePayload.spo2_avg = spo2;
     }
-    if (sensorSummary.hrv_ms !== undefined) {
+    if (typeof sensorSummary.hrv_ms === 'number' && Number.isFinite(sensorSummary.hrv_ms)) {
         updatePayload.hrv_ms = sensorSummary.hrv_ms;
     }
-    if (sensorSummary.sensor_sources && typeof sensorSummary.sensor_sources === 'object') {
-        updatePayload.sensor_sources = sensorSummary.sensor_sources;
+    const sources = sensorSummary.sensor_sources ?? sensorSummary.sources;
+    if (sources && typeof sources === 'object') {
+        updatePayload.sensor_sources = sources;
     }
 
     if (Object.keys(updatePayload).length === 0) return;
 
     try {
-        await supabaseClient
+        await client
             .from('journeys')
             .update(updatePayload)
             .eq('id', journeyId);

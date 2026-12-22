@@ -660,6 +660,8 @@ export class SensorManager {
             device_type: snap.deviceType,
             battery_level: snap.batteryLevel,
             capabilities: snap.capabilities,
+            distance_meters: distanceMeters,
+            duration_seconds: durationSeconds,
             steps: typeof snap.latestMetrics.steps === 'number' ? snap.latestMetrics.steps : fallbackSteps,
             cadence: snap.latestMetrics.cadence,
             heart_rate: snap.latestMetrics.heartRate,

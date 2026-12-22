@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /install
+Sitemap: https://kaokhet.pages.dev/sitemap.xml

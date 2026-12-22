@@ -77,23 +77,38 @@ function initPocketUnlockSlider() {
 
     pocketSliderInitialized = true;
     let dragging = false;
+    let activePointerId = null;
     let startX = 0;
     let currentX = 0;
 
     const getMaxSlide = () => Math.max(0, track.clientWidth - thumb.offsetWidth - 8);
 
-    const onStart = (clientX) => {
+    const releaseCapture = () => {
+        if (activePointerId !== null && typeof thumb.releasePointerCapture === 'function') {
+            try {
+                if (thumb.hasPointerCapture?.(activePointerId)) {
+                    thumb.releasePointerCapture(activePointerId);
+                }
+            } catch (_) { }
+        }
+        activePointerId = null;
+    };
+
+    const onStart = (e) => {
         if (!isPocketLocked) return;
+        e.preventDefault();
+        activePointerId = e.pointerId;
+        try { thumb.setPointerCapture(e.pointerId); } catch (_) { }
         dragging = true;
-        startX = clientX - currentX;
+        startX = e.clientX - currentX;
         thumb.style.transition = 'none';
         if (fill) fill.style.transition = 'none';
     };
 
-    const onMove = (clientX) => {
-        if (!dragging || !isPocketLocked) return;
+    const onMove = (e) => {
+        if (!dragging || !isPocketLocked || e.pointerId !== activePointerId) return;
         const maxSlide = getMaxSlide();
-        currentX = Math.max(0, Math.min(clientX - startX, maxSlide));
+        currentX = Math.max(0, Math.min(e.clientX - startX, maxSlide));
         thumb.style.transform = `translateX(${currentX}px)`;
         if (fill) fill.style.width = `${currentX + thumb.offsetWidth / 2}px`;
         if (label && maxSlide > 0) {
@@ -103,23 +118,21 @@ function initPocketUnlockSlider() {
         if (maxSlide > 0 && currentX >= maxSlide * 0.88) {
             dragging = false;
             currentX = 0;
+            releaseCapture();
             disablePocketDimLock();
         }
     };
 
-    const onEnd = () => {
-        if (!dragging) return;
+    const onEnd = (e) => {
+        if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
         dragging = false;
         currentX = 0;
+        releaseCapture();
         resetPocketUnlockSlider();
     };
 
-    thumb.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        thumb.setPointerCapture(e.pointerId);
-        onStart(e.clientX);
-    });
-    thumb.addEventListener('pointermove', (e) => onMove(e.clientX));
+    thumb.addEventListener('pointerdown', onStart);
+    thumb.addEventListener('pointermove', onMove);
     thumb.addEventListener('pointerup', onEnd);
     thumb.addEventListener('pointercancel', onEnd);
 }

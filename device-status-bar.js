@@ -90,6 +90,7 @@ export class DeviceStatusBar {
         if (!this.dotEl || !this.viewportEl || !this.textEl) return;
 
         if (snap?.connected) {
+            this.dotEl.classList.add('is-connected');
             this.dotEl.style.background = '#16a34a';
             this.pillBtn.setAttribute('aria-label', 'สถานะอุปกรณ์: เชื่อมต่อแล้ว กดเพื่อตั้งค่า');
 
@@ -100,6 +101,7 @@ export class DeviceStatusBar {
             requestAnimationFrame(() => this._syncMarqueeOverflow());
         } else {
             // ยังไม่เชื่อมต่อ: แสดงเฉพาะจุดสีเทาโล่งๆ ไม่มีข้อความ แต่กดไปหน้าตั้งค่าได้เหมือนเดิม
+            this.dotEl.classList.remove('is-connected');
             this.dotEl.style.background = '#9ca3af';
             this.dotEl.style.transform = 'scale(1)';
             this.pillBtn.setAttribute('aria-label', 'สถานะอุปกรณ์: ยังไม่เชื่อมต่อ กดเพื่อตั้งค่า');
