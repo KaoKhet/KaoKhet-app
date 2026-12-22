@@ -488,6 +488,13 @@ async function restoreSessionOnLoad() {
   }
 }
 
+function runProfileModuleDataSafe() {
+  if (typeof loadProfileModuleData !== 'function') return;
+  void Promise.resolve()
+    .then(() => loadProfileModuleData())
+    .catch((err) => console.warn('loadProfileModuleData failed:', err));
+}
+
 function updateProfileUI() {
   const safeXp = Math.max(0, Math.floor(Number(currentProfile?.xp) || 0));
   if (typeof calculateUserLevelState === 'function') {
@@ -516,7 +523,7 @@ function updateProfileUI() {
     if (xpEl) xpEl.textContent = `⭐ สะสม ${currentProfile.xp.toLocaleString()} XP`;
   }
 
-  if (typeof loadProfileModuleData === 'function') loadProfileModuleData();
+  runProfileModuleDataSafe();
   if (typeof syncUserClanSummaryBanner === 'function') syncUserClanSummaryBanner();
 }
 
@@ -534,7 +541,7 @@ function loginSuccess(emailOrName) {
 
   setSplashStatus('กำลังเตรียมแผนที่และข้อมูล...');
   initMap();
-  if (typeof loadProfileModuleData === 'function') loadProfileModuleData();
+  runProfileModuleDataSafe();
 
   const label = currentProfile?.display_name || emailOrName || 'ผู้ใช้งาน';
   showToast(`🎉 ยินดีต้อนรับคุณ ${label}`);
@@ -1532,7 +1539,7 @@ function switchScreen(screenId) {
   }
   if (screenId === 'screen-profile') {
     updateProfileUI();
-    if (typeof loadProfileModuleData === 'function') loadProfileModuleData();
+    runProfileModuleDataSafe();
     const activePanel = window.kaokhetDeviceSettingsPanel || kaokhetSettingsPanelInstance;
     if (activePanel && typeof activePanel.loadDevicesList === 'function') activePanel.loadDevicesList();
   }

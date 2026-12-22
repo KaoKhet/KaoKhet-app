@@ -44,7 +44,10 @@ self.addEventListener('fetch', (event) => {
                 .then((response) => {
                     if (response && response.ok) {
                         const copy = response.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+                        void caches
+                            .open(CACHE_NAME)
+                            .then((cache) => cache.put('./index.html', copy))
+                            .catch(() => { });
                     }
                     return response;
                 })
