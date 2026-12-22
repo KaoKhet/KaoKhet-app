@@ -1,11 +1,13 @@
-const CACHE_NAME = 'kaokhet-v2-20261222';
+const CACHE_NAME = 'kaokhet-v3-20261222';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './style.css',
     './manifest.json',
     './icon-192.png',
-    './icon-512.png'
+    './icon-512.png',
+    './splash-logo.png',
+    './background-login.jpg'
 ];
 
 self.addEventListener('install', (event) => {

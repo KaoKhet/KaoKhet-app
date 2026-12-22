@@ -153,6 +153,7 @@ let kkSplashHidden = false;
 
 function hideAppSplash(delayMs = 0) {
   if (kkSplashHidden) return;
+  clearSplashSafetyTimeout();
   const run = () => {
     const splash = document.getElementById('kk-splash');
     if (!splash) return;
@@ -163,6 +164,32 @@ function hideAppSplash(delayMs = 0) {
     setTimeout(run, delayMs);
   } else {
     requestAnimationFrame(run);
+  }
+}
+
+let kkSplashSafetyTimer = null;
+
+function setSplashStatus(text) {
+  const statusEl = document.getElementById('kk-splash-status');
+  if (statusEl && text) {
+    statusEl.textContent = String(text);
+  }
+}
+
+function armSplashSafetyTimeout(timeoutMs = 7000) {
+  if (kkSplashSafetyTimer) clearTimeout(kkSplashSafetyTimer);
+  kkSplashSafetyTimer = setTimeout(() => {
+    if (!kkSplashHidden) {
+      setSplashStatus('กำลังเปิดหน้าแอป...');
+      hideAppSplash(0);
+    }
+  }, timeoutMs);
+}
+
+function clearSplashSafetyTimeout() {
+  if (kkSplashSafetyTimer) {
+    clearTimeout(kkSplashSafetyTimer);
+    kkSplashSafetyTimer = null;
   }
 }
 
@@ -185,8 +212,6 @@ function clearAccountSwitchFlag() {
     sessionStorage.removeItem(KK_SWITCH_ACCOUNT_KEY);
   } catch (_) { }
 }
-
-const POST_LOGIN_RELOAD_GUARD_KEY = 'kaokhet_post_login_reloaded_user';
 
 function showPostLoginReloadOverlay(statusText = 'กำลังรีเฟรชข้อมูลบัญชีใหม่...') {
   let overlay = document.getElementById('post-login-refresh-overlay');
@@ -356,6 +381,7 @@ async function handleAuthSignUp(e) {
 }
 
 async function initUserProfile(user, preferredDisplayName = '') {
+  setSplashStatus('กำลังโหลดโปรไฟล์ผู้ใช้...');
   const client = getSupabaseClient();
   supabaseClient = client;
   currentUser = user;
@@ -420,6 +446,7 @@ async function initUserProfile(user, preferredDisplayName = '') {
 }
 
 async function restoreSessionOnLoad() {
+  setSplashStatus('กำลังตรวจสอบเซสชัน...');
   const client = getSupabaseClient();
   supabaseClient = client;
   if (!client || !client.auth) {
@@ -505,6 +532,7 @@ function loginSuccess(emailOrName) {
     mapScreen.classList.add('active');
   }
 
+  setSplashStatus('กำลังเตรียมแผนที่และข้อมูล...');
   initMap();
   if (typeof loadProfileModuleData === 'function') loadProfileModuleData();
 
@@ -1606,15 +1634,14 @@ function initKaoKhetApp() {
   if (_KaoKhetAppInitialized) return;
   _KaoKhetAppInitialized = true;
 
+  armSplashSafetyTimeout(7000);
+  setSplashStatus('กำลังเริ่มต้นระบบ...');
   ensureSensorSystemBound();
 
   if (typeof initMusicSystem === 'function') initMusicSystem();
   initBottomSheetGestures();
   initSideModeMenu();
   restoreSessionOnLoad();
-
-  const authForm = document.getElementById('auth-form');
-  if (authForm) authForm.addEventListener('submit', handleAuthLogin);
 
   const authSignUpBtn = document.getElementById('auth-signup-btn');
   if (authSignUpBtn) authSignUpBtn.addEventListener('click', handleAuthSignUp);
