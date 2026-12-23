@@ -1,7 +1,8 @@
-const CACHE_NAME = 'kaokhet-v1-20261223';
+const CACHE_NAME = 'kaokhet-v2-20261223';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
+    './install.html',
     './style.css',
     './manifest.json',
     './icon-192.png',
@@ -46,7 +47,7 @@ self.addEventListener('fetch', (event) => {
                         const copy = response.clone();
                         void caches
                             .open(CACHE_NAME)
-                            .then((cache) => cache.put('./index.html', copy))
+                            .then((cache) => cache.put(event.request, copy))
                             .catch(() => { });
                     }
                     return response;
