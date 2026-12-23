@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaokhet-v3-20261222';
+const CACHE_NAME = 'kaokhet-v1-20261223';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
