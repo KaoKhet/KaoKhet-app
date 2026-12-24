@@ -894,12 +894,19 @@ function initMap() {
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© OpenStreetMap contributors'
   }).addTo(map);
-
   loadCapturedTerritories('all');
-  if (typeof loadSponsorNodesOnMap === 'function') loadSponsorNodesOnMap('all');
-  if (typeof subscribeSponsorNodesRealtime === 'function') subscribeSponsorNodesRealtime('all');
-  if (typeof initDefaultFogOfWar === 'function') initDefaultFogOfWar();
-  if (typeof refreshSocialAvatarsOnMap === 'function') refreshSocialAvatarsOnMap();
+  if (typeof loadSponsorNodesOnMap === 'function') {
+    void Promise.resolve().then(() => loadSponsorNodesOnMap('all')).catch(() => { });
+  }
+  if (typeof subscribeSponsorNodesRealtime === 'function') {
+    void Promise.resolve().then(() => subscribeSponsorNodesRealtime('all')).catch(() => { });
+  }
+  if (typeof initDefaultFogOfWar === 'function') {
+    void Promise.resolve().then(() => initDefaultFogOfWar()).catch(() => { });
+  }
+  if (typeof refreshSocialAvatarsOnMap === 'function') {
+    void Promise.resolve().then(() => refreshSocialAvatarsOnMap()).catch(() => { });
+  }
   setTimeout(() => map.invalidateSize(), 150);
 }
 
@@ -1191,7 +1198,7 @@ async function executeDatabaseInsert() {
     }
 
     if (typeof loadCapturedTerritories === 'function') {
-      loadCapturedTerritories(activeSideMode === 'my-area' ? 'mine' : 'all');
+      await loadCapturedTerritories(activeSideMode === 'my-area' ? 'mine' : 'all');
     }
     if (typeof loadSponsorNodesOnMap === 'function') {
       await loadSponsorNodesOnMap(
