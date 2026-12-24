@@ -109,6 +109,13 @@ function computeSegmentMeters(prev, lat, lng) {
 // ------------------------------------------
 // 🗄️ หลักฐานชั่วคราว (Draft & Appeal Audit)
 // ------------------------------------------
+function resetAntiCheatSegmentAnchorForResume() {
+    antiCheatTripState.lastPoint = null;
+    antiCheatTripState.pendingAnchor = null;
+    antiCheatTripState.consecutiveJumpCount = 0;
+    persistDraftEvidenceSnapshot();
+}
+
 function safeReadJsonStorage(key, fallback) {
     try {
         const raw = localStorage.getItem(key);

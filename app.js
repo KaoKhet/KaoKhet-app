@@ -931,6 +931,16 @@ function updateUserMarker(lat, lng) {
   if (typeof scheduleFogRefresh === 'function') scheduleFogRefresh(600);
 }
 
+let isPaused = false;
+let pauseStartedAt = null;
+let pausedDurationMs = 0;
+
+function getElapsedSeconds(nowMs = Date.now()) {
+  if (!startTime) return 0;
+  const activePauseMs = isPaused && pauseStartedAt ? Math.max(0, nowMs - pauseStartedAt) : 0;
+  return Math.max(0, Math.floor((nowMs - startTime - pausedDurationMs - activePauseMs) / 1000));
+}
+
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0');
   const s = Math.floor(seconds % 60).toString().padStart(2, '0');
@@ -981,7 +991,7 @@ function clearLiveSensorSamplesIfConnected() {
 }
 
 function getCurrentSessionMetrics() {
-  const elapsed = startTime ? Math.max(0, Math.floor((Date.now() - startTime) / 1000)) : 0;
+  const elapsed = getElapsedSeconds(Date.now());
   const distNum = Number(totalDistance) || 0;
   const distNumberText = distNum.toFixed(2);
   const timeText = formatTime(elapsed);
@@ -1063,40 +1073,6 @@ function updateStats() {
   }
 }
 
-function startTracking() {
-  isTracking = true;
-  startTime = Date.now();
-  startTimeISO = new Date().toISOString();
-  totalDistance = 0;
-  lastPosition = null;
-  steps = 0;
-  pathCoordinates = [];
-  startingPoint = null;
-  isCapturedSuccess = false;
-
-  if (typeof resetAntiCheatState === 'function') resetAntiCheatState();
-  if (routePolyline && map) {
-    map.removeLayer(routePolyline);
-    routePolyline = null;
-  }
-
-  const startBtn = document.getElementById('start-btn');
-  if (startBtn) {
-    startBtn.textContent = 'STOP';
-    startBtn.classList.add('tracking');
-  }
-
-  timerInterval = setInterval(updateStats, 1000);
-
-  if (navigator.geolocation) {
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => processNewCoordinate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
-      (err) => console.log('GPS error:', err.message),
-      { enableHighAccuracy: true, maximumAge: 1000, distanceFilter: 1 }
-    );
-  }
-}
-
 function processNewCoordinate(lat, lng, accuracy = null) {
   updateUserMarker(lat, lng);
   const currentLatLng = [lat, lng];
@@ -1158,7 +1134,7 @@ async function executeDatabaseInsert() {
   const currentDistKm = Number(totalDistance) || 0;
   const distanceInMeters = Math.round(currentDistKm * 1000);
   const stepsVal = Number(steps) || 0;
-  const elapsed = startTime ? Math.floor((Date.now() - startTime) / 1000) : 0;
+  const elapsed = getElapsedSeconds(Date.now());
   const endedAtISO = new Date().toISOString();
 
   const sensorSummary =
@@ -1418,7 +1394,48 @@ async function loadCapturedTerritories(filterMode = 'all') {
   }
 }
 
+function startTracking() {
+  isTracking = true;
+  isPaused = false;
+  pauseStartedAt = null;
+  pausedDurationMs = 0;
+  startTime = Date.now();
+  startTimeISO = new Date().toISOString();
+  totalDistance = 0;
+  lastPosition = null;
+  steps = 0;
+  pathCoordinates = [];
+  startingPoint = null;
+  isCapturedSuccess = false;
+
+  if (typeof resetAntiCheatState === 'function') resetAntiCheatState();
+  if (routePolyline && map) {
+    map.removeLayer(routePolyline);
+    routePolyline = null;
+  }
+
+  const startBtn = document.getElementById('start-btn');
+  if (startBtn) {
+    startBtn.textContent = 'STOP';
+    startBtn.classList.add('tracking');
+  }
+
+  timerInterval = setInterval(updateStats, 1000);
+
+  if (navigator.geolocation) {
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => processNewCoordinate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
+      (err) => console.log('GPS error:', err.message),
+      { enableHighAccuracy: true, maximumAge: 1000, distanceFilter: 1 }
+    );
+  }
+}
+
 function stopTracking() {
+  if (isTracking && !isPaused) {
+    isPaused = true;
+    pauseStartedAt = Date.now();
+  }
   isTracking = false;
   clearInterval(timerInterval);
   timerInterval = null;
@@ -1444,6 +1461,9 @@ function resetModal() {
   if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   isTracking = false;
+  isPaused = false;
+  pauseStartedAt = null;
+  pausedDurationMs = 0;
 
   totalDistance = 0;
   steps = 0;
@@ -1475,8 +1495,19 @@ function resetModal() {
 
 function resumeTracking() {
   closeTopLayer('summary-modal');
+  const now = Date.now();
+  if (isPaused && pauseStartedAt) {
+    pausedDurationMs += Math.max(0, now - pauseStartedAt);
+  }
+  if (typeof resetAntiCheatSegmentAnchorForResume === 'function') {
+    resetAntiCheatSegmentAnchorForResume();
+  }
+  isPaused = false;
+  pauseStartedAt = null;
+  lastPosition = null; // รอพิกัดใหม่หลังพัก เพื่อกันเส้นกระโดด
+
   isTracking = true;
-  startTime = startTime || Date.now();
+  startTime = startTime || now;
   timerInterval = setInterval(updateStats, 1000);
 
   const startBtn = document.getElementById('start-btn');
